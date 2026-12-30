@@ -31,7 +31,7 @@ See [`docs/ROADMAP.md`](docs/ROADMAP.md) for what is built and what comes next.
 - Review queue, news-tip inbox, user & role management, view analytics (by day, story, language, district, byline)
 
 **Security lives in the database** (Supabase Row Level Security + triggers), not just the UI.
-The app never uses a service-role key. 25 automated database tests cover the rules
+The app never uses a service-role key. 33 automated database tests cover the rules
 (`supabase/test/workflow_test.sql`), run in CI on every push.
 
 ## Tech stack

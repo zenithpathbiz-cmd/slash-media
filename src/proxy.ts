@@ -3,13 +3,23 @@ import { createServerClient } from "@supabase/ssr";
 
 const LANGS = ["bho", "mai", "mag", "anp", "bajjika", "hi", "en", "ur"];
 
+/** First visit: pick the edition from the browser's languages (vjk = Bajjika), else Hindi. */
+function fromBrowser(header: string | null): string {
+  const prefs = (header ?? "").split(",").map((p) => p.split(";")[0].trim().toLowerCase().split("-")[0]);
+  for (const p of prefs) {
+    const code = p === "vjk" ? "bajjika" : p;
+    if (LANGS.includes(code)) return code;
+  }
+  return "hi";
+}
+
 export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
   // "/" -> the reader's saved edition, else Hindi
   if (pathname === "/") {
     const saved = request.cookies.get("slash_lang")?.value;
-    const lang = saved && LANGS.includes(saved) ? saved : "hi";
+    const lang = saved && LANGS.includes(saved) ? saved : fromBrowser(request.headers.get("accept-language"));
     return NextResponse.redirect(new URL(`/${lang}`, request.url));
   }
 

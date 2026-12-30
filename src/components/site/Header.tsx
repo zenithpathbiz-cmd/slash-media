@@ -11,6 +11,8 @@ export function Header({ lang, langs, cats }: { lang: string; langs: Lang[]; cat
       <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-4 py-2 text-xs text-muted">
         <span suppressHydrationWarning>{formatDate(new Date().toISOString(), lang, false)}</span>
         <div className="flex items-center gap-4">
+          <Link href={`/${lang}/saved`} className="hidden font-semibold text-ink hover:text-red sm:inline">☆ {d.saved}</Link>
+          <Link href={`/${lang}/archive`} className="hidden font-semibold text-ink hover:text-red sm:inline">{d.archive}</Link>
           <Link href={`/${lang}/tip`} className="font-semibold text-ink hover:text-red">{d.submitTip}</Link>
           <details className="relative">
             <summary className="cursor-pointer list-none font-semibold text-ink hover:text-red" aria-label={d.language}>
@@ -46,6 +48,7 @@ export function Header({ lang, langs, cats }: { lang: string; langs: Lang[]; cat
             <li key={c.id}><Link href={`/${lang}/category/${c.slug}`} className="block whitespace-nowrap px-3 py-2.5 hover:bg-red">{localName(c.names, lang)}</Link></li>
           ))}
           <li><Link href={`/${lang}/districts`} className="block whitespace-nowrap px-3 py-2.5 hover:bg-red">{d.districts}</Link></li>
+          <li><Link href={`/${lang}/verticals`} className="block whitespace-nowrap px-3 py-2.5 text-red hover:bg-red hover:text-white">/ {d.verticals}</Link></li>
         </ul>
       </nav>
     </header>

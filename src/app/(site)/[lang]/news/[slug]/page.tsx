@@ -1,12 +1,14 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { notFound } from "next/navigation";
+import { notFound, permanentRedirect } from "next/navigation";
 import ReactMarkdown from "react-markdown";
 import { ListCard } from "@/components/site/ArticleCard";
 import { ReaderTools } from "@/components/site/ReaderTools";
 import { ShareButtons } from "@/components/site/ShareButtons";
 import { ViewTracker } from "@/components/site/ViewTracker";
-import { articlePath, getArticle, getCategories, getDistricts, getLanguages, getTranslations, listArticles } from "@/lib/data";
+import { SaveButton } from "@/components/site/SaveButton";
+import { FactCheckCard, Gallery, VideoEmbed, youtubeId } from "@/components/site/StoryParts";
+import { articlePath, authorCard, getArticle, getCategories, getDistricts, getLanguages, getTranslations, listArticles, resolveRedirect } from "@/lib/data";
 import { SITE_URL } from "@/lib/env";
 import { formatDate, localName, readingMinutes, t } from "@/lib/i18n";
 
@@ -41,8 +43,13 @@ export async function generateMetadata({ params }: P): Promise<Metadata> {
 export default async function ArticlePage({ params }: P) {
   const { lang, slug } = await params;
   const a = await getArticle(lang, slug);
-  if (!a) notFound();
+  if (!a) {
+    const r = await resolveRedirect(`/${lang}/news/${decodeURIComponent(slug)}`);
+    if (r) permanentRedirect(encodeURI(r.to_path));
+    notFound();
+  }
   const d = t(lang);
+  const author = a.author_id ? await authorCard({ id: a.author_id }) : null;
   const [cats, districts, translations, langs] = await Promise.all([getCategories(), getDistricts(), getTranslations(a.translation_group), getLanguages()]);
   const cat = cats.find((c) => c.id === a.category_id);
   const place = districts.find((x) => x.id === a.location_id);
@@ -55,10 +62,17 @@ export default async function ArticlePage({ params }: P) {
     "@context": "https://schema.org", "@type": "NewsArticle", headline: a.headline, description: a.summary ?? undefined,
     image: a.cover_image_url ? [a.cover_image_url] : undefined, datePublished: a.published_at, dateModified: a.updated_at,
     inLanguage: langs.find((l) => l.code === lang)?.hreflang ?? lang, mainEntityOfPage: url,
-    author: a.byline ? [{ "@type": "Person", name: a.byline }] : undefined,
+    author: a.byline ? [{ "@type": "Person", name: a.byline, url: author ? `${SITE_URL}/${lang}/author/${author.slug}` : undefined }] : undefined,
     publisher: { "@type": "NewsMediaOrganization", name: "SLASH Media Network", logo: { "@type": "ImageObject", url: `${SITE_URL}/slash-logo.png` } },
     articleSection: cat ? localName(cat.names, lang) : undefined, keywords: a.tags?.join(", ") || undefined,
   };
+  const verdictRating: Record<string, number> = { true: 5, mostly_true: 4, misleading: 2, false: 1, unverified: 3 };
+  const claimReview = a.article_type === "fact_check" && a.fact_check?.claim ? {
+    "@context": "https://schema.org", "@type": "ClaimReview", url, claimReviewed: a.fact_check.claim, datePublished: a.published_at,
+    author: { "@type": "Organization", name: "SLASH FactCheck" },
+    itemReviewed: { "@type": "Claim", author: a.fact_check.claimant ? { "@type": "Person", name: a.fact_check.claimant } : undefined },
+    reviewRating: { "@type": "Rating", ratingValue: verdictRating[a.fact_check.verdict] ?? 3, bestRating: 5, worstRating: 1, alternateName: a.fact_check.verdict.replace("_", " ") },
+  } : null;
   const crumbs = {
     "@context": "https://schema.org", "@type": "BreadcrumbList", itemListElement: [
       { "@type": "ListItem", position: 1, name: d.home, item: `${SITE_URL}/${lang}` },
@@ -82,14 +96,14 @@ export default async function ArticlePage({ params }: P) {
 
         <div className="mt-5 flex flex-wrap items-center justify-between gap-4 border-y border-line py-3 text-sm">
           <div>
-            {a.byline && <p className="font-bold">{a.byline}</p>}
+            {a.byline && (author ? <Link href={`/${lang}/author/${author.slug}`} className="font-bold hover:text-red">{a.byline}</Link> : <p className="font-bold">{a.byline}</p>)}
             <p className="text-muted">
               {d.published}: <time dateTime={a.published_at}>{formatDate(a.published_at, lang)}</time>
               {wasUpdated && <> · {d.updated}: <time dateTime={a.updated_at}>{formatDate(a.updated_at, lang)}</time></>}
               {" · "}{readingMinutes(a.body)} {d.minRead}
             </p>
           </div>
-          <ReaderTools />
+          <div className="flex flex-wrap items-center gap-2"><SaveButton path={articlePath(a)} headline={a.headline} label={d.save} savedLabel={d.savedOne} /><ReaderTools /></div>
         </div>
 
         {a.cover_image_url && (
@@ -102,8 +116,15 @@ export default async function ArticlePage({ params }: P) {
           </figure>
         )}
 
+        {a.article_type === "opinion" && <p className="my-4 rounded bg-soft p-3 text-sm italic text-muted">{d.opinionNote}</p>}
+        {a.video_url && youtubeId(a.video_url) && <VideoEmbed url={a.video_url} title={a.headline} />}
         {a.summary && <p className="my-6 border-s-4 border-red ps-4 text-lg font-semibold">{a.summary}</p>}
+        {a.article_type === "fact_check" && a.fact_check && <FactCheckCard fc={a.fact_check} d={d} />}
         <div className="prose-news"><ReactMarkdown>{a.body}</ReactMarkdown></div>
+        {a.gallery?.length > 0 && <Gallery items={a.gallery} label={d.gallery} />}
+        {a.tags?.length > 0 && (
+          <ul className="mt-6 flex flex-wrap gap-2">{a.tags.map((tag) => <li key={tag}><Link href={`/${lang}/tag/${encodeURIComponent(tag)}`} className="rounded-full bg-soft px-3 py-1 text-sm font-semibold hover:bg-red hover:text-white">#{tag}</Link></li>)}</ul>
+        )}
 
         {a.source_attribution && <p className="mt-6 text-sm text-muted"><strong>{d.source}:</strong> {a.source_attribution}</p>}
         {a.corrections?.length > 0 && (
@@ -136,6 +157,7 @@ export default async function ArticlePage({ params }: P) {
       <ViewTracker id={a.id} />
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(ld).replace(/</g, "\\u003c") }} />
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(crumbs).replace(/</g, "\\u003c") }} />
+      {claimReview && <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(claimReview).replace(/</g, "\\u003c") }} />}
     </div>
   );
 }

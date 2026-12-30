@@ -12,12 +12,20 @@ export type EditorArticle = {
   slug: string; language_code: string; article_type: string; category_id: string | null; location_id: string | null;
   byline: string | null; cover_image_url: string | null; cover_caption: string | null; cover_credit: string | null;
   source_attribution: string | null; seo_title: string | null; seo_description: string | null; tags: string[];
-  is_breaking: boolean; is_featured: boolean;
+  is_breaking: boolean; is_featured: boolean; is_editors_pick?: boolean; video_url?: string | null;
+  gallery?: { url: string; caption?: string; credit?: string }[];
+  fact_check?: { claim?: string; claimant?: string; verdict: string; explanation?: string } | null;
 };
+type Place = { value: string; label: string; districtId: string | null };
 
-export function ArticleEditor({ article, languages, categories, districts, canFeature, readOnly, uid }: {
-  article: EditorArticle; languages: Opt[]; categories: Opt[]; districts: Opt[]; canFeature: boolean; readOnly: boolean; uid: string;
+export function ArticleEditor({ article, languages, categories, districts, places = [], canFeature, readOnly, uid }: {
+  article: EditorArticle; languages: Opt[]; categories: Opt[]; districts: Opt[]; places?: Place[]; canFeature: boolean; readOnly: boolean; uid: string;
 }) {
+  const initialPlace = places.find((p) => p.value === article.location_id);
+  const [district, setDistrict] = useState(initialPlace?.districtId ?? article.location_id ?? "");
+  const [place, setPlace] = useState(initialPlace?.value ?? "");
+  const [articleType, setArticleType] = useState(article.article_type);
+  const [gallery, setGallery] = useState(article.gallery ?? []);
   const draftKey = `slash_draft_${article.id ?? "new"}`;
   const [dirty, setDirty] = useState(false);
   const [state, action, pending] = useActionState(async (prev: Awaited<ReturnType<typeof saveArticle>>, fd: FormData) => {
@@ -143,19 +151,25 @@ export function ArticleEditor({ article, languages, categories, districts, canFe
             )}
           </label>
           <label className="block font-bold">Story type
-            <select name="article_type" defaultValue={article.article_type} className={f}>{ARTICLE_TYPES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
+            <select name="article_type" value={articleType} onChange={(e) => setArticleType(e.target.value)} className={f}>{ARTICLE_TYPES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
           </label>
           <label className="block font-bold">Category
             <select name="category_id" defaultValue={article.category_id ?? ""} className={f}><option value="">—</option>{categories.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}</select>
           </label>
           <label className="block font-bold">District
-            <select name="location_id" defaultValue={article.location_id ?? ""} className={f}><option value="">—</option>{districts.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}</select>
+            <select value={district} onChange={(e) => { setDistrict(e.target.value); setPlace(""); }} className={f}><option value="">—</option>{districts.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}</select>
           </label>
+          {places.some((p) => p.districtId === district) && (
+            <label className="block font-bold">Block / panchayat / village
+              <select value={place} onChange={(e) => setPlace(e.target.value)} className={f}><option value="">Whole district</option>{places.filter((p) => p.districtId === district).map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}</select>
+            </label>
+          )}
+          <input type="hidden" name="location_id" value={place || district} />
           <label className="block font-bold">Byline<input name="byline" defaultValue={article.byline ?? ""} placeholder="Defaults to your name" className={f} /></label>
           <label className="block font-bold">Tags (comma separated)<input name="tags" defaultValue={article.tags.join(", ")} className={f} /></label>
           <label className="flex items-center gap-2 font-bold"><input type="checkbox" name="is_breaking" defaultChecked={article.is_breaking} className="size-4 accent-red" /> Breaking news</label>
-          {canFeature ? <label className="flex items-center gap-2 font-bold"><input type="checkbox" name="is_featured" defaultChecked={article.is_featured} className="size-4 accent-red" /> Feature on homepage</label>
-            : article.is_featured && <input type="hidden" name="is_featured" value="on" />}
+          {canFeature && <label className="flex items-center gap-2 font-bold"><input type="checkbox" name="is_featured" defaultChecked={article.is_featured} className="size-4 accent-red" /> Lead story on homepage</label>}
+          {canFeature && <label className="flex items-center gap-2 font-bold"><input type="checkbox" name="is_editors_pick" defaultChecked={article.is_editors_pick} className="size-4 accent-red" /> Editor&apos;s pick</label>}
         </fieldset>
 
         <fieldset disabled={readOnly} className="space-y-3 rounded-lg bg-white p-4 text-sm shadow-sm">
@@ -175,6 +189,46 @@ export function ArticleEditor({ article, languages, categories, districts, canFe
           <label className="block font-bold">Caption / alt text<input name="cover_caption" defaultValue={article.cover_caption ?? ""} className={f} /></label>
           <label className="block font-bold">Photo credit<input name="cover_credit" defaultValue={article.cover_credit ?? ""} className={f} /></label>
         </fieldset>
+
+        <fieldset disabled={readOnly} className="space-y-3 rounded-lg bg-white p-4 text-sm shadow-sm">
+          <p className="font-black uppercase">Video &amp; gallery</p>
+          <label className="block font-bold">YouTube link<input name="video_url" type="url" defaultValue={article.video_url ?? ""} placeholder="https://www.youtube.com/watch?v=…" className={f} /></label>
+          <input type="hidden" name="gallery" value={JSON.stringify(gallery)} />
+          {gallery.map((g, i) => (
+            <div key={g.url} className="flex gap-2 rounded border p-2">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={g.url} alt="" className="size-14 shrink-0 rounded object-cover" />
+              <div className="flex-1 space-y-1">
+                <input value={g.caption ?? ""} onChange={(e) => setGallery(gallery.map((x, j) => j === i ? { ...x, caption: e.target.value } : x))} placeholder="Caption" className={`${f} mt-0 py-1`} />
+                <input value={g.credit ?? ""} onChange={(e) => setGallery(gallery.map((x, j) => j === i ? { ...x, credit: e.target.value } : x))} placeholder="Credit" className={`${f} mt-0 py-1`} />
+              </div>
+              {!readOnly && <button type="button" aria-label="Remove photo" onClick={() => setGallery(gallery.filter((_, j) => j !== i))} className="self-start text-red">✕</button>}
+            </div>
+          ))}
+          {!readOnly && <label className="block cursor-pointer font-bold text-red">+ Add gallery photos
+            <input type="file" accept="image/jpeg,image/png,image/webp" multiple hidden onChange={async (e) => {
+              const files = Array.from(e.target.files ?? []);
+              const added: { url: string }[] = [];
+              for (const file of files) { const url = await upload(file); if (url) added.push({ url }); }
+              setGallery((g) => [...g, ...added].slice(0, 40)); setDirty(true);
+            }} />
+          </label>}
+        </fieldset>
+
+        {articleType === "fact_check" && (
+          <fieldset disabled={readOnly} className="space-y-3 rounded-lg border-2 border-red bg-white p-4 text-sm shadow-sm">
+            <p className="font-black uppercase">Fact-check</p>
+            <label className="block font-bold">Claim being checked<textarea name="fc_claim" rows={2} defaultValue={article.fact_check?.claim ?? ""} className={f} /></label>
+            <label className="block font-bold">Claimed by<input name="fc_claimant" defaultValue={article.fact_check?.claimant ?? ""} placeholder="Person, page or viral post" className={f} /></label>
+            <label className="block font-bold">Verdict
+              <select name="fc_verdict" defaultValue={article.fact_check?.verdict ?? "unverified"} className={f}>
+                <option value="true">True / सच</option><option value="mostly_true">Mostly true / ज़्यादातर सच</option><option value="misleading">Misleading / भ्रामक</option>
+                <option value="false">False / झूठ</option><option value="unverified">Unverified / पुष्टि नहीं</option>
+              </select>
+            </label>
+            <label className="block font-bold">One-line explanation<textarea name="fc_explanation" rows={2} defaultValue={article.fact_check?.explanation ?? ""} className={f} /></label>
+          </fieldset>
+        )}
 
         <fieldset disabled={readOnly} className="space-y-3 rounded-lg bg-white p-4 text-sm shadow-sm">
           <p className="font-black uppercase">SEO</p>

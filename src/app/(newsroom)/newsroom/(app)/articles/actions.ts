@@ -18,7 +18,15 @@ const ArticleInput = z.object({
   byline: opt(160), cover_image_url: opt(1000), cover_caption: opt(500), cover_credit: opt(200),
   source_attribution: opt(1000), seo_title: opt(120), seo_description: opt(320),
   tags: z.string().transform((v) => v.split(",").map((t) => t.trim()).filter(Boolean).slice(0, 20)),
-  is_breaking: z.boolean(), is_featured: z.boolean(),
+  is_breaking: z.boolean(), is_featured: z.boolean(), is_editors_pick: z.boolean(),
+  video_url: z.string().trim().max(500).refine((v) => !v || /^https:\/\/(www\.|m\.)?(youtube\.com|youtu\.be)\//.test(v), "Use a YouTube link (https://www.youtube.com/…)").transform((v) => v || null),
+  gallery: z.string().transform((v, ctx) => {
+    try {
+      const arr = JSON.parse(v || "[]") as { url: string; caption?: string; credit?: string }[];
+      return arr.filter((g) => typeof g.url === "string" && g.url.startsWith("https://")).slice(0, 40)
+        .map((g) => ({ url: g.url, caption: (g.caption ?? "").slice(0, 300) || undefined, credit: (g.credit ?? "").slice(0, 120) || undefined }));
+    } catch { ctx.addIssue({ code: "custom", message: "Gallery data is invalid" }); return []; }
+  }),
 });
 
 function revalidatePublic(lang: string, slug?: string) {
@@ -31,13 +39,19 @@ export async function saveArticle(_: SaveState, form: FormData): Promise<SaveSta
   const id = String(form.get("id") ?? "");
   const parsed = ArticleInput.safeParse({
     ...Object.fromEntries(["headline", "subheadline", "summary", "body", "slug", "language_code", "article_type", "category_id", "location_id",
-      "byline", "cover_image_url", "cover_caption", "cover_credit", "source_attribution", "seo_title", "seo_description", "tags"]
+      "byline", "cover_image_url", "cover_caption", "cover_credit", "source_attribution", "seo_title", "seo_description", "tags", "video_url", "gallery"]
       .map((k) => [k, String(form.get(k) ?? "")])),
-    is_breaking: form.get("is_breaking") === "on", is_featured: form.get("is_featured") === "on",
+    is_breaking: form.get("is_breaking") === "on", is_featured: form.get("is_featured") === "on", is_editors_pick: form.get("is_editors_pick") === "on",
   });
   if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Please check the form" };
   const v = parsed.data;
-  const row = { ...v, slug: slugify(v.slug || v.headline) };
+  const fcVerdict = String(form.get("fc_verdict") ?? "");
+  const fact_check = v.article_type === "fact_check" && fcVerdict ? {
+    verdict: fcVerdict, claim: String(form.get("fc_claim") ?? "").trim().slice(0, 1000) || undefined,
+    claimant: String(form.get("fc_claimant") ?? "").trim().slice(0, 200) || undefined,
+    explanation: String(form.get("fc_explanation") ?? "").trim().slice(0, 1000) || undefined,
+  } : null;
+  const row = { ...v, fact_check, slug: slugify(v.slug || v.headline) };
 
   if (id) {
     const { data, error } = await db.from("articles").update(row).eq("id", id).select("id,status,language_code,slug").maybeSingle();

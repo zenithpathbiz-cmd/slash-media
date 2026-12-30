@@ -151,3 +151,42 @@ select 'T18 visible drafts='||count(*) from articles where status <> 'published'
 do $$ begin perform change_article_status('10000000-0000-0000-0000-000000000002','approved'); raise exception 'T18b FAIL';
 exception when others then if sqlerrm like 'T18b FAIL%' then raise; end if; raise notice 'T18b PASS: %', sqlerrm; end $$;
 reset role;
+
+-- ===== Phase 2 =====
+-- T19: homepage sections and verticals readable by the public, not writable
+select pg_temp.as_user(null); set role anon;
+select 'T19 sections='||count(*)||' verticals='||(select count(*) from verticals) from homepage_sections;
+do $$ begin insert into homepage_sections(section_type) values ('latest'); raise exception 'T19b FAIL';
+exception when others then if sqlerrm like 'T19b FAIL%' then raise; end if; raise notice 'T19b PASS: %', sqlerrm; end $$;
+reset role;
+
+-- T20: reporter cannot set Editor's Pick; publisher can
+select pg_temp.as_user('00000000-0000-0000-0000-000000000001', 'aal1'); set role authenticated;
+insert into articles(id,language_code,slug,headline,body,is_editors_pick) values ('10000000-0000-0000-0000-000000000020','hi','pick-test','Pick test headline','Body',true);
+reset role; select case when is_editors_pick then 'T20 FAIL' else 'T20 PASS reporter pick ignored' end from articles where id='10000000-0000-0000-0000-000000000020';
+select pg_temp.as_user('00000000-0000-0000-0000-00000000000e'); set role authenticated;
+update articles set is_editors_pick = true where id='10000000-0000-0000-0000-000000000001';
+reset role; select case when is_editors_pick then 'T20b PASS editor pick saved' else 'T20b FAIL' end from articles where id='10000000-0000-0000-0000-000000000001';
+
+-- T21: renaming a published story leaves a redirect
+select pg_temp.as_user('00000000-0000-0000-0000-00000000000e'); set role authenticated;
+update articles set slug='renamed-story' where id='10000000-0000-0000-0000-000000000001';
+reset role; select pg_temp.as_user(null); set role anon;
+select 'T21 PASS redirect -> '||to_path from resolve_redirect('/hi/news/test-story');
+reset role;
+
+-- T22: newsletter: subscribe twice is fine; public cannot read the list
+select pg_temp.as_user(null); set role anon;
+select subscribe_newsletter('Reader@Example.com','hi'), subscribe_newsletter('reader@example.com','hi');
+do $$ begin perform subscribe_newsletter('not-an-email'); raise exception 'T22b FAIL';
+exception when others then if sqlerrm like 'T22b FAIL%' then raise; end if; raise notice 'T22b PASS: %', sqlerrm; end $$;
+do $$ declare n int; begin select count(*) into n from newsletter_subscribers; if n > 0 then raise exception 'T22 FAIL'; end if; raise notice 'T22 PASS: list hidden from public';
+exception when others then if sqlerrm like 'T22 FAIL%' then raise; end if; raise notice 'T22 PASS: %', sqlerrm; end $$;
+reset role; select 'T22c subscribers='||count(*) from newsletter_subscribers;
+
+-- T23: author card exposes no email; location tree; trending; filtered search
+select pg_temp.as_user(null); set role anon;
+select 'T23 PASS author='||name||' slug='||slug from author_card(p_id => '00000000-0000-0000-0000-00000000000a');
+select case when (select count(*) from location_descendants((select id from geographic_locations where slug='bihar' and level='state'))) = 39 then 'T23b PASS bihar tree=39' else 'T23b FAIL' end;
+select 'T23c PASS filtered search rows='||count(*) from search_articles_filtered('', 'hi', null, null, current_date - 1, current_date);
+reset role;

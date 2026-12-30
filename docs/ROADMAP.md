@@ -5,6 +5,11 @@
 See [`PHASE-1-REPORT.md`](PHASE-1-REPORT.md): 20 roles with an editable permission matrix, MFA for privileged roles,
 password reset, audit log viewer, brand design system with self-hosted fonts, CI pipeline.
 
+## Phase 2 — Public news portal: complete
+
+See [`PHASE-2-REPORT.md`](PHASE-2-REPORT.md): homepage builder, 12 SLASH verticals, fact-check/video/gallery templates,
+author, tag and archive pages, regional hierarchy to village level, filtered search, newsletter, redirects.
+
 ## Built in this MVP
 
 | Spec section | Status |
