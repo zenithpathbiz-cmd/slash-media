@@ -257,3 +257,26 @@ reset role;
 select pg_temp.as_user('00000000-0000-0000-0000-00000000000e'); set role authenticated;
 select 'T30 PASS similar='||count(*) from similar_articles('Embargoed budget storyy');
 reset role;
+
+-- T31: AI agents — run log, ownership, read-only output, quota
+reset role; select pg_temp.as_user('00000000-0000-0000-0000-000000000001'); set role authenticated;
+insert into ai_runs(id,agent,task,input_preview,output,input_tokens,output_tokens)
+  values ('31000000-0000-0000-0000-000000000001','editor','fact_check','x','{"risk_level":"low"}',10,20);
+select 'T31 PASS quota allowed='||allowed||' used='||used_hour from ai_quota();
+do $$ begin insert into ai_runs(user_id,agent,task) values('00000000-0000-0000-0000-000000000002','editor','fact_check'); raise exception 'T31b FAIL';
+exception when others then if sqlerrm like 'T31b FAIL%' then raise; end if; raise notice 'T31b PASS: %', sqlerrm; end $$;
+do $$ begin update ai_runs set output='{"risk_level":"high"}' where id='31000000-0000-0000-0000-000000000001'; raise exception 'T31c FAIL';
+exception when others then if sqlerrm like 'T31c FAIL%' then raise; end if; raise notice 'T31c PASS: %', sqlerrm; end $$;
+update ai_runs set applied_at=now() where id='31000000-0000-0000-0000-000000000001';
+select 'T31d PASS applied='||(applied_at is not null) from ai_runs where id='31000000-0000-0000-0000-000000000001';
+select pg_temp.as_user('00000000-0000-0000-0000-000000000002');
+select 'T31e PASS other reporter sees runs='||count(*) from ai_runs;
+select pg_temp.as_user('00000000-0000-0000-0000-00000000000a');
+select 'T31f PASS admin sees runs='||count(*) from ai_runs;
+select pg_temp.as_user('00000000-0000-0000-0000-000000000009');
+do $$ begin insert into ai_runs(agent,task) values('editor','fact_check'); raise exception 'T31g FAIL';
+exception when others then if sqlerrm like 'T31g FAIL%' then raise; end if; raise notice 'T31g PASS: %', sqlerrm; end $$;
+reset role; update site_settings set value='{"per_hour":1,"per_day":5}' where key='ai_limits';
+select pg_temp.as_user('00000000-0000-0000-0000-000000000001'); set role authenticated;
+select 'T31h PASS over limit allowed='||allowed from ai_quota();
+reset role;

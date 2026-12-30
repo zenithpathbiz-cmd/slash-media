@@ -10,6 +10,7 @@ export function Shell({ profile, perms, roleName, unread = 0, children }: { prof
     ["/newsroom/notifications", unread ? `Notifications (${unread})` : "Notifications", true],
     ["/newsroom/articles", "Articles", true],
     ["/newsroom/articles/new", "+ New story", perms.has("articles.create")],
+    ["/newsroom/ai", "AI Desk", perms.has("ai.use")],
     ["/newsroom/review", "Review queue", perms.has("articles.review")],
     ["/newsroom/assignments", "Assignments", true],
     ["/newsroom/calendar", "Calendar", true],

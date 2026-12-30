@@ -1,12 +1,17 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { AgentPanel } from "@/components/newsroom/AgentPanel";
 import { ArticleEditor, type EditorArticle } from "@/components/newsroom/ArticleEditor";
+import { tasksFor } from "@/lib/ai/catalog";
 import { PageTitle, StatusBadge } from "@/components/newsroom/Shell";
 import { requireNewsroom } from "@/lib/auth";
 import { availableActions, canPublish, isEditor, type Status } from "@/lib/roles";
 import { editorOptions } from "../editor-data";
 import { addCorrection, changeStatus, createTranslation, deleteDraft, restoreVersion } from "../actions";
 import { addComment, addSource, removeSource, resolveComment, retractArticle } from "../tools";
+
+// AI agent tasks run as Server Actions on this page and can take up to a minute or two.
+export const maxDuration = 120;
 
 type P = { params: Promise<{ id: string }>; searchParams: Promise<Record<string, string | undefined>> };
 const ist = (d: string) => new Date(d).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" });
@@ -71,6 +76,13 @@ export default async function EditArticle({ params, searchParams }: P) {
       )}
 
       <ArticleEditor uid={uid} readOnly={readOnly} canFeature={canPublish(permissions)} {...opts} article={a as EditorArticle} />
+
+      {tasksFor(permissions, "article").length > 0 && (
+        <details className="mt-6 rounded-lg border-s-8 border-ink bg-white shadow-sm" open={sp.ai === "1"}>
+          <summary className="cursor-pointer p-4 text-sm font-black uppercase">🤖 AI agents for this story <span className="font-normal normal-case text-gray-500">— SEO, translation, video, fact-check, social. Save your edits first: agents read the saved version.</span></summary>
+          <div className="px-4 pb-4"><AgentPanel compact articleId={id} tasks={tasksFor(permissions, "article")} languages={opts.languages} defaultLanguage={a.language_code} /></div>
+        </details>
+      )}
 
       <div className="mt-6 grid gap-6 lg:grid-cols-3">
         <section className="rounded-lg bg-white p-4 text-sm shadow-sm">

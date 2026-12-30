@@ -35,7 +35,7 @@ author, tag and archive pages, regional hierarchy to village level, filtered sea
 3. **Live blogs & push (Phase 6 part):** Supabase Realtime live updates, web push, newsletters.
 4. **Commercial (Phase 5):** CRM, ad campaigns and placements, advertiser portal, GST invoices,
    Zoho Payments integration, finance dashboard.
-5. **Membership & AI (Phase 6):** reader accounts, plans, paywall; AI-assisted drafting tools
+5. **Membership & AI (Phase 6):** reader accounts, plans, paywall. *AI agents done — see [`AI-AGENTS.md`](AI-AGENTS.md).* Earlier plan: AI-assisted drafting tools
    (headlines, summaries, transcription), always human-approved.
 6. **Website builder:** drag-and-drop homepage sections, vertical homepages (SLASH Ground, Local, FactCheck…).
 
@@ -50,5 +50,5 @@ author, tag and archive pages, regional hierarchy to village level, filtered sea
 | Google Ad Manager / AdSense | Publisher approval |
 | Zoho Payments | Merchant account, API access |
 | WhatsApp Business API | Meta Business verification |
-| OpenAI API | API key + usage budget |
+| AI models (Vercel AI Gateway) | Enable AI Gateway + credits/budget on Vercel |
 | Digital media compliance (IT Rules 2021 etc.) | Legal review before commercial launch |
