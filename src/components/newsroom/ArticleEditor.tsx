@@ -1,0 +1,200 @@
+"use client";
+import { useActionState, useEffect, useRef, useState } from "react";
+import ReactMarkdown from "react-markdown";
+import { saveArticle } from "@/app/(newsroom)/newsroom/(app)/articles/actions";
+import { browserClient } from "@/lib/supabase/browser";
+import { slugify } from "@/lib/slug";
+import { ARTICLE_TYPES } from "@/lib/roles";
+
+type Opt = { value: string; label: string };
+export type EditorArticle = {
+  id?: string; translation_group?: string; headline: string; subheadline: string | null; summary: string | null; body: string;
+  slug: string; language_code: string; article_type: string; category_id: string | null; location_id: string | null;
+  byline: string | null; cover_image_url: string | null; cover_caption: string | null; cover_credit: string | null;
+  source_attribution: string | null; seo_title: string | null; seo_description: string | null; tags: string[];
+  is_breaking: boolean; is_featured: boolean;
+};
+
+export function ArticleEditor({ article, languages, categories, districts, canFeature, readOnly, uid }: {
+  article: EditorArticle; languages: Opt[]; categories: Opt[]; districts: Opt[]; canFeature: boolean; readOnly: boolean; uid: string;
+}) {
+  const draftKey = `slash_draft_${article.id ?? "new"}`;
+  const [dirty, setDirty] = useState(false);
+  const [state, action, pending] = useActionState(async (prev: Awaited<ReturnType<typeof saveArticle>>, fd: FormData) => {
+    const result = await saveArticle(prev, fd);
+    if (result?.ok) { try { localStorage.removeItem(draftKey); } catch {} setDirty(false); }
+    return result;
+  }, undefined);
+  const [headline, setHeadline] = useState(article.headline);
+  const [slug, setSlug] = useState(article.slug);
+  const [slugTouched, setSlugTouched] = useState(!!article.id);
+  const [body, setBody] = useState(article.body);
+  const [cover, setCover] = useState(article.cover_image_url ?? "");
+  const [seoTitle, setSeoTitle] = useState(article.seo_title ?? "");
+  const [seoDesc, setSeoDesc] = useState(article.seo_description ?? "");
+  const [summary, setSummary] = useState(article.summary ?? "");
+  const [preview, setPreview] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+  const restored = useRef(false);
+
+  // Local draft recovery (protects against lost connections in the field)
+  useEffect(() => {
+    if (restored.current || readOnly) return;
+    restored.current = true;
+    const id = setTimeout(() => {
+      try {
+        const saved = JSON.parse(localStorage.getItem(draftKey) ?? "null");
+        if (saved && saved.body !== article.body && confirm("Restore unsaved changes from this device?")) {
+          setHeadline(saved.headline); setBody(saved.body); setSummary(saved.summary ?? ""); setDirty(true);
+        }
+      } catch {}
+    }, 0);
+    return () => clearTimeout(id);
+  }, [draftKey, article.body, readOnly]);
+  useEffect(() => {
+    if (!dirty) return;
+    const t = setTimeout(() => { try { localStorage.setItem(draftKey, JSON.stringify({ headline, body, summary })); } catch {} }, 800);
+    return () => clearTimeout(t);
+  }, [headline, body, summary, dirty, draftKey]);
+  useEffect(() => {
+    const warn = (e: BeforeUnloadEvent) => { if (dirty) e.preventDefault(); };
+    window.addEventListener("beforeunload", warn); return () => window.removeEventListener("beforeunload", warn);
+  }, [dirty]);
+
+  async function upload(file: File) {
+    setUploading(true); setUploadError(null);
+    const path = `${uid}/${Date.now()}-${file.name.replace(/[^\w.-]+/g, "_")}`;
+    const db = browserClient();
+    const { error } = await db.storage.from("media").upload(path, file, { cacheControl: "31536000", upsert: false });
+    setUploading(false);
+    if (error) { setUploadError(error.message); return null; }
+    return db.storage.from("media").getPublicUrl(path).data.publicUrl;
+  }
+
+  const words = body.trim() ? body.trim().split(/\s+/).length : 0;
+  const lang = languages.find((l) => l.value === article.language_code);
+  const isRtl = article.language_code === "ur";
+  const f = "mt-1 w-full rounded border-2 border-gray-200 bg-white px-3 py-2 outline-none focus:border-red disabled:bg-gray-50";
+  const checks: [boolean, string][] = [
+    [headline.length >= 20 && headline.length <= 110, "Headline 20–110 characters"],
+    [summary.length >= 50, "Summary written"],
+    [!!cover, "Cover image added"],
+    [words >= 150, "At least 150 words"],
+    [!!seoDesc || summary.length >= 50, "Search description"],
+  ];
+
+  return (
+    <form action={action} onChange={() => setDirty(true)} className="grid gap-6 xl:grid-cols-[1fr_320px]">
+      {article.id && <input type="hidden" name="id" value={article.id} />}
+      {article.translation_group && !article.id && <input type="hidden" name="translation_group" value={article.translation_group} />}
+      <fieldset disabled={readOnly} className="min-w-0 space-y-4 rounded-lg bg-white p-5 shadow-sm" dir={isRtl ? "rtl" : "ltr"}>
+        <label className="block text-sm font-bold">Headline
+          <textarea name="headline" required rows={2} value={headline} onChange={(e) => { setHeadline(e.target.value); if (!slugTouched) setSlug(slugify(e.target.value)); }}
+            className={`${f} text-2xl font-extrabold`} />
+          <span className="text-xs font-normal text-gray-500">{headline.length}/300</span>
+        </label>
+        <label className="block text-sm font-bold">Subheadline<input name="subheadline" defaultValue={article.subheadline ?? ""} className={f} /></label>
+        <label className="block text-sm font-bold">Summary (shown on cards and at top of story)
+          <textarea name="summary" rows={2} value={summary} onChange={(e) => setSummary(e.target.value)} maxLength={1000} className={f} />
+        </label>
+        <div>
+          <div className="flex items-center justify-between">
+            <span className="text-sm font-bold">Story <span className="font-normal text-gray-500">— Markdown: ## heading, **bold**, &gt; quote, - list, [link](url)</span></span>
+            <div className="flex gap-1 text-xs font-bold">
+              <button type="button" onClick={() => setPreview(false)} className={`rounded px-2 py-1 ${!preview ? "bg-ink text-white" : "bg-gray-100"}`}>Write</button>
+              <button type="button" onClick={() => setPreview(true)} className={`rounded px-2 py-1 ${preview ? "bg-ink text-white" : "bg-gray-100"}`}>Preview</button>
+            </div>
+          </div>
+          <textarea name="body" value={body} onChange={(e) => setBody(e.target.value)} rows={22} hidden={preview}
+            className={`${f} font-mono text-[15px] leading-relaxed`} />
+          {preview && <div className="prose-news mt-1 min-h-96 rounded border-2 border-gray-200 p-4"><ReactMarkdown>{body}</ReactMarkdown></div>}
+          <div className="mt-1 flex justify-between text-xs text-gray-500">
+            <span>{words} words · ~{Math.max(1, Math.round(words / 200))} min read</span>
+            {!readOnly && (
+              <label className="cursor-pointer font-bold text-red">+ Insert image
+                <input type="file" accept="image/jpeg,image/png,image/webp" hidden onChange={async (e) => {
+                  const file = e.target.files?.[0]; if (!file) return;
+                  const url = await upload(file);
+                  if (url) { setBody((b) => `${b}\n\n![${file.name}](${url})\n`); setDirty(true); }
+                }} />
+              </label>
+            )}
+          </div>
+        </div>
+        <label className="block text-sm font-bold">Source attribution<input name="source_attribution" defaultValue={article.source_attribution ?? ""} placeholder="e.g. District administration press note; local residents" className={f} /></label>
+      </fieldset>
+
+      <div className="space-y-4">
+        <div className="rounded-lg bg-white p-4 shadow-sm">
+          {!readOnly && (
+            <button disabled={pending} className="min-h-11 w-full rounded-full bg-ink font-bold text-white hover:bg-red disabled:opacity-50">{pending ? "Saving…" : article.id ? "Save changes" : "Create draft"}</button>
+          )}
+          {readOnly && <p className="text-sm text-gray-600">This story is locked for editing at its current stage.</p>}
+          {state?.error && <p role="alert" className="mt-2 text-sm text-red">{state.error}</p>}
+          {state?.ok && <p role="status" className="mt-2 text-sm text-green-700">{state.ok}</p>}
+          {dirty && !state?.ok && !readOnly && <p className="mt-2 text-xs text-amber-700">Unsaved changes (backed up on this device)</p>}
+        </div>
+
+        <fieldset disabled={readOnly} className="space-y-3 rounded-lg bg-white p-4 text-sm shadow-sm">
+          <label className="block font-bold">Language
+            {article.id ? <><input type="hidden" name="language_code" value={article.language_code} /><p className="mt-1">{lang?.label}</p></> : (
+              <select name="language_code" defaultValue={article.language_code} className={f}>{languages.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}</select>
+            )}
+          </label>
+          <label className="block font-bold">Story type
+            <select name="article_type" defaultValue={article.article_type} className={f}>{ARTICLE_TYPES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
+          </label>
+          <label className="block font-bold">Category
+            <select name="category_id" defaultValue={article.category_id ?? ""} className={f}><option value="">—</option>{categories.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}</select>
+          </label>
+          <label className="block font-bold">District
+            <select name="location_id" defaultValue={article.location_id ?? ""} className={f}><option value="">—</option>{districts.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}</select>
+          </label>
+          <label className="block font-bold">Byline<input name="byline" defaultValue={article.byline ?? ""} placeholder="Defaults to your name" className={f} /></label>
+          <label className="block font-bold">Tags (comma separated)<input name="tags" defaultValue={article.tags.join(", ")} className={f} /></label>
+          <label className="flex items-center gap-2 font-bold"><input type="checkbox" name="is_breaking" defaultChecked={article.is_breaking} className="size-4 accent-red" /> Breaking news</label>
+          {canFeature ? <label className="flex items-center gap-2 font-bold"><input type="checkbox" name="is_featured" defaultChecked={article.is_featured} className="size-4 accent-red" /> Feature on homepage</label>
+            : article.is_featured && <input type="hidden" name="is_featured" value="on" />}
+        </fieldset>
+
+        <fieldset disabled={readOnly} className="space-y-3 rounded-lg bg-white p-4 text-sm shadow-sm">
+          <p className="font-black uppercase">Cover image</p>
+          {cover && (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={cover} alt="" className="aspect-video w-full rounded object-cover" />
+          )}
+          <input type="hidden" name="cover_image_url" value={cover} />
+          {!readOnly && <input type="file" accept="image/jpeg,image/png,image/webp" className="text-xs" onChange={async (e) => {
+            const file = e.target.files?.[0]; if (!file) return;
+            const url = await upload(file); if (url) { setCover(url); setDirty(true); }
+          }} />}
+          {uploading && <p className="text-xs">Uploading…</p>}
+          {uploadError && <p className="text-xs text-red">{uploadError}</p>}
+          {cover && !readOnly && <button type="button" onClick={() => setCover("")} className="text-xs text-red underline">Remove</button>}
+          <label className="block font-bold">Caption / alt text<input name="cover_caption" defaultValue={article.cover_caption ?? ""} className={f} /></label>
+          <label className="block font-bold">Photo credit<input name="cover_credit" defaultValue={article.cover_credit ?? ""} className={f} /></label>
+        </fieldset>
+
+        <fieldset disabled={readOnly} className="space-y-3 rounded-lg bg-white p-4 text-sm shadow-sm">
+          <p className="font-black uppercase">SEO</p>
+          <label className="block font-bold">URL slug
+            <input name="slug" value={slug} onChange={(e) => { setSlug(e.target.value); setSlugTouched(true); }} className={`${f} font-mono text-xs`} />
+          </label>
+          <label className="block font-bold">Search title <span className="font-normal text-gray-500">{seoTitle.length}/60</span><input name="seo_title" value={seoTitle} onChange={(e) => setSeoTitle(e.target.value)} maxLength={120} className={f} /></label>
+          <label className="block font-bold">Search description <span className="font-normal text-gray-500">{seoDesc.length}/160</span><textarea name="seo_description" rows={2} value={seoDesc} onChange={(e) => setSeoDesc(e.target.value)} maxLength={320} className={f} /></label>
+          <div className="rounded border p-3">
+            <p className="text-xs text-green-800">slash…/{article.language_code}/news/{slug || "…"}</p>
+            <p className="text-base text-blue-800">{seoTitle || headline || "Headline"}</p>
+            <p className="text-xs text-gray-600">{(seoDesc || summary || "").slice(0, 160)}</p>
+          </div>
+        </fieldset>
+
+        <div className="rounded-lg bg-white p-4 text-sm shadow-sm">
+          <p className="mb-2 font-black uppercase">Quality checklist</p>
+          <ul className="space-y-1">{checks.map(([ok, label]) => <li key={label} className={ok ? "text-green-700" : "text-gray-500"}>{ok ? "✓" : "○"} {label}</li>)}</ul>
+        </div>
+      </div>
+    </form>
+  );
+}

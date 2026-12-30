@@ -1,36 +1,76 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# SLASH — Many Languages. One Voice.
 
-## Getting Started
+Multilingual news portal and newsroom CMS for **SLASH Media Network**.
+Technology partner: Zenithpath Business Consulting Pvt. Ltd.
 
-First, run the development server:
+This repository is the **MVP** (news portal + newsroom CMS) of the full SLASH specification.
+See [`docs/ROADMAP.md`](docs/ROADMAP.md) for what is built and what comes next.
+
+## What's in the MVP
+
+**Public website** (`/hi`, `/bho`, `/mai`, `/mag`, `/anp`, `/bajjika`, `/en`, `/ur`)
+- Eight independent language editions, Urdu in right-to-left layout; the reader's edition is remembered
+- Homepage: breaking-news ticker, lead story, latest news, most read, district chips, category sections
+- Article pages: byline, timestamps, reading time, cover image with credit, source attribution, corrections,
+  font size and dark mode, WhatsApp/Facebook/X/Telegram sharing, links to the same story in other languages
+- Category pages, all 38 Bihar district pages, multilingual search (full-text + typo-tolerant headline match)
+- Citizen news tips with a reference number and status tracking; confidential option
+- SEO: server-rendered pages, canonical + `hreflang`, NewsArticle / Breadcrumb / Organization structured data,
+  XML sitemap, Google News sitemap (last 48 h), RSS per edition, robots.txt, Open Graph
+- Mobile-first: bottom navigation, large touch targets, installable (web app manifest), cached pages (ISR)
+
+**Newsroom CMS** (`/newsroom`)
+- Email/password sign-in; new sign-ups get **no access** until an admin assigns a role
+- 13 roles (Super Admin → Reporter → Contributor), per-language editor scope
+- Workflow: Draft → Submitted → In review → Changes requested / Approved → Scheduled / Published → Unpublished / Archived
+- Reporters cannot publish; District Bureau Chiefs can approve but not publish; every move is logged with a note
+- Markdown editor with preview, image upload, local draft backup, SEO preview, quality checklist
+- Version history with restore, public corrections, translation editions linked to the original
+- Review queue, news-tip inbox, user & role management, view analytics (by day, story, language, district, byline)
+
+**Security lives in the database** (Supabase Row Level Security + triggers), not just the UI.
+The app never uses a service-role key. 17 automated database tests cover the rules
+(`supabase/test/workflow_test.sql`).
+
+## Tech stack
+
+Next.js 16 (App Router, TypeScript) · Tailwind CSS 4 · Supabase (Postgres, Auth, Storage, RLS) · Vercel
+
+## Run locally
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+npm install
+cp .env.example .env.local   # fill in your Supabase URL and publishable key
+npm run dev                  # http://localhost:3000
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+## Set up Supabase and Vercel
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+See [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md). In short:
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+1. Create a Supabase project (region **ap-south-1, Mumbai**) and run the four files in
+   `supabase/migrations/` in order.
+2. Sign up at `/newsroom/login`, then make yourself Super Admin with one SQL statement.
+3. Import the repository into Vercel, add the three environment variables, deploy.
 
-## Learn More
+## Project layout
 
-To learn more about Next.js, take a look at the following resources:
+```
+src/app/(site)/[lang]/       public website (one root layout per language, sets lang/dir)
+src/app/(newsroom)/newsroom/ CMS (login, dashboard, articles, review, tips, users, analytics)
+src/components/              site and newsroom components
+src/lib/                     data access, i18n, roles, Supabase clients
+src/proxy.ts                 language redirect + newsroom session refresh
+supabase/migrations/         schema, workflow & security, seed configuration, storage
+supabase/test/               database tests (run-local.sh)
+docs/                        deployment, newsroom guide, roadmap
+```
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+## Adding a language edition
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+Insert a row in `languages` (code = URL prefix, `hreflang`, `dir`), then add the code to `LANGS` in
+`src/proxy.ts` and `DEFAULT_LANGUAGES` in `src/lib/i18n.ts`. Interface labels fall back to Hindi until
+a native-speaking editor adds a dictionary in `src/lib/i18n.ts`.
 
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+> Interface labels for Bhojpuri, Maithili, Magahi, Angika and Bajjika currently use Hindi.
+> Have each language desk supply native labels before launch.

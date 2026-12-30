@@ -1,0 +1,141 @@
+import type { Metadata } from "next";
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import ReactMarkdown from "react-markdown";
+import { ListCard } from "@/components/site/ArticleCard";
+import { ReaderTools } from "@/components/site/ReaderTools";
+import { ShareButtons } from "@/components/site/ShareButtons";
+import { ViewTracker } from "@/components/site/ViewTracker";
+import { articlePath, getArticle, getCategories, getDistricts, getLanguages, getTranslations, listArticles } from "@/lib/data";
+import { SITE_URL } from "@/lib/env";
+import { formatDate, localName, readingMinutes, t } from "@/lib/i18n";
+
+export const revalidate = 60;
+export async function generateStaticParams() {
+  return []; // rendered on first request, then cached (ISR)
+}
+type P = { params: Promise<{ lang: string; slug: string }> };
+
+export async function generateMetadata({ params }: P): Promise<Metadata> {
+  const { lang, slug } = await params;
+  const a = await getArticle(lang, slug);
+  if (!a) return {};
+  const [translations, langs] = await Promise.all([getTranslations(a.translation_group), getLanguages()]);
+  const hl = (code: string) => langs.find((l) => l.code === code)?.hreflang ?? code;
+  return {
+    title: a.seo_title || a.headline,
+    description: a.seo_description || a.summary || undefined,
+    alternates: {
+      canonical: articlePath(a),
+      languages: Object.fromEntries(translations.map((x) => [hl(x.language_code), articlePath(x)])),
+    },
+    openGraph: {
+      type: "article", title: a.headline, description: a.summary ?? undefined, url: articlePath(a),
+      images: a.cover_image_url ? [a.cover_image_url] : ["/slash-logo.png"],
+      publishedTime: a.published_at, modifiedTime: a.updated_at,
+    },
+    twitter: { card: "summary_large_image" },
+  };
+}
+
+export default async function ArticlePage({ params }: P) {
+  const { lang, slug } = await params;
+  const a = await getArticle(lang, slug);
+  if (!a) notFound();
+  const d = t(lang);
+  const [cats, districts, translations, langs] = await Promise.all([getCategories(), getDistricts(), getTranslations(a.translation_group), getLanguages()]);
+  const cat = cats.find((c) => c.id === a.category_id);
+  const place = districts.find((x) => x.id === a.location_id);
+  const related = cat ? (await listArticles({ lang, categoryId: cat.id, limit: 5, excludeIds: [a.id] })) : [];
+  const url = `${SITE_URL}${articlePath(a)}`;
+  const others = translations.filter((x) => x.language_code !== lang);
+  const wasUpdated = new Date(a.updated_at).getTime() - new Date(a.published_at).getTime() > 5 * 60_000;
+
+  const ld = {
+    "@context": "https://schema.org", "@type": "NewsArticle", headline: a.headline, description: a.summary ?? undefined,
+    image: a.cover_image_url ? [a.cover_image_url] : undefined, datePublished: a.published_at, dateModified: a.updated_at,
+    inLanguage: langs.find((l) => l.code === lang)?.hreflang ?? lang, mainEntityOfPage: url,
+    author: a.byline ? [{ "@type": "Person", name: a.byline }] : undefined,
+    publisher: { "@type": "NewsMediaOrganization", name: "SLASH Media Network", logo: { "@type": "ImageObject", url: `${SITE_URL}/slash-logo.png` } },
+    articleSection: cat ? localName(cat.names, lang) : undefined, keywords: a.tags?.join(", ") || undefined,
+  };
+  const crumbs = {
+    "@context": "https://schema.org", "@type": "BreadcrumbList", itemListElement: [
+      { "@type": "ListItem", position: 1, name: d.home, item: `${SITE_URL}/${lang}` },
+      ...(cat ? [{ "@type": "ListItem", position: 2, name: localName(cat.names, lang), item: `${SITE_URL}/${lang}/category/${cat.slug}` }] : []),
+      { "@type": "ListItem", position: cat ? 3 : 2, name: a.headline, item: url },
+    ],
+  };
+
+  return (
+    <div className="grid gap-10 lg:grid-cols-12">
+      <article className="lg:col-span-8">
+        <nav aria-label="Breadcrumb" className="mb-4 text-sm text-muted">
+          <Link href={`/${lang}`} className="hover:text-red">{d.home}</Link>
+          {cat && <> <span className="text-red">/</span> <Link href={`/${lang}/category/${cat.slug}`} className="hover:text-red">{localName(cat.names, lang)}</Link></>}
+          {place && <> <span className="text-red">/</span> <Link href={`/${lang}/district/${place.slug}`} className="hover:text-red">{localName(place.names, lang)}</Link></>}
+        </nav>
+        {a.is_sponsored && <p className="mb-3 inline-block border-2 border-ink px-2 py-0.5 text-xs font-black uppercase">{d.sponsored}</p>}
+        {a.is_breaking && <p className="mb-3 ms-2 inline-block bg-red px-2 py-0.5 text-xs font-black uppercase text-white">{d.breaking}</p>}
+        <h1 className="font-[family-name:var(--font-display)] text-3xl font-extrabold leading-tight md:text-5xl">{a.headline}</h1>
+        {a.subheadline && <p className="mt-4 text-xl text-muted">{a.subheadline}</p>}
+
+        <div className="mt-5 flex flex-wrap items-center justify-between gap-4 border-y border-line py-3 text-sm">
+          <div>
+            {a.byline && <p className="font-bold">{a.byline}</p>}
+            <p className="text-muted">
+              {d.published}: <time dateTime={a.published_at}>{formatDate(a.published_at, lang)}</time>
+              {wasUpdated && <> · {d.updated}: <time dateTime={a.updated_at}>{formatDate(a.updated_at, lang)}</time></>}
+              {" · "}{readingMinutes(a.body)} {d.minRead}
+            </p>
+          </div>
+          <ReaderTools />
+        </div>
+
+        {a.cover_image_url && (
+          <figure className="my-6">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={a.cover_image_url} alt={a.cover_caption ?? ""} className="w-full rounded" fetchPriority="high" />
+            {(a.cover_caption || a.cover_credit) && (
+              <figcaption className="mt-2 text-sm text-muted">{a.cover_caption}{a.cover_credit && <span className="ms-1 italic">— {a.cover_credit}</span>}</figcaption>
+            )}
+          </figure>
+        )}
+
+        {a.summary && <p className="my-6 border-s-4 border-red ps-4 text-lg font-semibold">{a.summary}</p>}
+        <div className="prose-news"><ReactMarkdown>{a.body}</ReactMarkdown></div>
+
+        {a.source_attribution && <p className="mt-6 text-sm text-muted"><strong>{d.source}:</strong> {a.source_attribution}</p>}
+        {a.corrections?.length > 0 && (
+          <section className="mt-6 rounded border border-line bg-soft p-4 text-sm">
+            <h2 className="font-bold">{d.corrections}</h2>
+            <ul className="mt-2 space-y-1">{a.corrections.map((c, i) => <li key={i}><time className="text-muted">{c.date}</time> — {c.note}</li>)}</ul>
+          </section>
+        )}
+
+        <div className="mt-8 flex flex-wrap items-center justify-between gap-4 border-t-4 border-ink pt-4">
+          <ShareButtons url={url} title={a.headline} label={d.share} />
+          <Link href={`/${lang}/tip?error=${encodeURIComponent(a.slug)}`} className="text-sm font-semibold text-muted underline hover:text-red">{d.reportError}</Link>
+        </div>
+
+        {others.length > 0 && (
+          <section className="mt-8">
+            <h2 className="slash-title mb-3">{d.otherLanguages}</h2>
+            <ul className="flex flex-wrap gap-2">
+              {others.map((x) => {
+                const l = langs.find((y) => y.code === x.language_code);
+                return <li key={x.language_code}><Link href={articlePath(x)} hrefLang={l?.hreflang} lang={l?.hreflang} dir={l?.dir} className="inline-block rounded-full border-2 border-ink px-3 py-1 text-sm font-semibold hover:bg-red hover:text-white">{l?.native_name ?? x.language_code}</Link></li>;
+              })}
+            </ul>
+          </section>
+        )}
+      </article>
+      <aside className="lg:col-span-4">
+        {related.length > 0 && <><h2 className="slash-title mb-3">{d.related}</h2>{related.map((r) => <ListCard key={r.id} a={r} lang={lang} />)}</>}
+      </aside>
+      <ViewTracker id={a.id} />
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(ld).replace(/</g, "\\u003c") }} />
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(crumbs).replace(/</g, "\\u003c") }} />
+    </div>
+  );
+}

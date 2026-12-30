@@ -1,0 +1,52 @@
+import Image from "next/image";
+import Link from "next/link";
+import type { Profile } from "@/lib/auth";
+import { ROLE_LABELS, isAdmin, isEditor, type Role } from "@/lib/roles";
+import { signOut } from "@/app/(newsroom)/newsroom/actions";
+
+export function Shell({ profile, children }: { profile: Profile; children: React.ReactNode }) {
+  const nav: [string, string, boolean][] = [
+    ["/newsroom", "Dashboard", true],
+    ["/newsroom/articles", "Articles", true],
+    ["/newsroom/articles/new", "+ New story", true],
+    ["/newsroom/review", "Review queue", isEditor(profile.role)],
+    ["/newsroom/tips", "News tips", isEditor(profile.role)],
+    ["/newsroom/analytics", "Analytics", true],
+    ["/newsroom/users", "Users & roles", isAdmin(profile.role)],
+  ];
+  return (
+    <div className="md:flex">
+      <aside className="bg-ink text-white md:fixed md:inset-y-0 md:w-60">
+        <div className="flex items-center justify-between p-4 md:block">
+          <Link href="/newsroom" className="inline-block rounded bg-white p-1.5"><Image src="/slash-logo.png" alt="SLASH" width={640} height={224} className="h-8 w-auto" /></Link>
+          <p className="text-xs font-black uppercase tracking-widest text-red md:mt-3">/ Newsroom</p>
+        </div>
+        <nav className="flex gap-1 overflow-x-auto px-2 pb-2 md:block md:space-y-1 md:px-3">
+          {nav.filter(([, , show]) => show).map(([href, label]) => (
+            <Link key={href} href={href} className="block whitespace-nowrap rounded px-3 py-2 text-sm font-semibold hover:bg-red">{label}</Link>
+          ))}
+          <Link href="/" target="_blank" className="block whitespace-nowrap rounded px-3 py-2 text-sm text-white/70 hover:bg-white/10">View site ↗</Link>
+        </nav>
+        <div className="hidden border-t border-white/10 p-4 text-sm md:absolute md:inset-x-0 md:bottom-0 md:block">
+          <p className="font-bold">{profile.display_name || profile.full_name || profile.email}</p>
+          <p className="text-xs text-white/60">{ROLE_LABELS[profile.role as Role] ?? profile.role}{profile.languages.length ? ` · ${profile.languages.join(", ")}` : ""}</p>
+          <form action={signOut}><button className="mt-2 text-xs text-white/70 underline hover:text-red">Sign out</button></form>
+        </div>
+      </aside>
+      <main className="min-w-0 flex-1 p-4 md:ms-60 md:p-8">{children}</main>
+    </div>
+  );
+}
+
+export function StatusBadge({ status }: { status: string }) {
+  const tone: Record<string, string> = {
+    draft: "bg-gray-200 text-gray-800", submitted: "bg-blue-100 text-blue-800", in_review: "bg-amber-100 text-amber-800",
+    changes_requested: "bg-orange-100 text-orange-800", approved: "bg-emerald-100 text-emerald-800",
+    scheduled: "bg-purple-100 text-purple-800", published: "bg-red text-white", unpublished: "bg-gray-700 text-white", archived: "bg-gray-100 text-gray-500",
+  };
+  return <span className={`inline-block rounded px-2 py-0.5 text-xs font-bold ${tone[status] ?? ""}`}>{status.replace("_", " ")}</span>;
+}
+
+export function PageTitle({ children, action }: { children: React.ReactNode; action?: React.ReactNode }) {
+  return <div className="mb-6 flex flex-wrap items-center justify-between gap-3"><h1 className="slash-title flex-1 text-2xl">{children}</h1>{action}</div>;
+}

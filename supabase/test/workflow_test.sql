@@ -1,0 +1,114 @@
+-- Security & workflow tests. Run after stub.sql + migrations. Every block must print PASS.
+\set ON_ERROR_STOP 1
+insert into auth.users(id,email,raw_user_meta_data) values
+ ('00000000-0000-0000-0000-00000000000a','admin@test.local','{"full_name":"Admin"}'),
+ ('00000000-0000-0000-0000-00000000000e','editor@test.local','{"full_name":"Editor"}'),
+ ('00000000-0000-0000-0000-00000000000b','chief@test.local','{"full_name":"Bureau Chief"}'),
+ ('00000000-0000-0000-0000-000000000001','rep1@test.local','{"full_name":"Reporter One"}'),
+ ('00000000-0000-0000-0000-000000000002','rep2@test.local','{"full_name":"Reporter Two"}'),
+ ('00000000-0000-0000-0000-000000000009','reader@test.local','{}');
+-- bootstrap (as postgres, like the SQL editor)
+update profiles set role='super_admin' where email='admin@test.local';
+
+create or replace function pg_temp.as_user(p uuid) returns void language plpgsql as $$
+begin perform set_config('request.jwt.claim.sub', coalesce(p::text,''), false); end $$;
+
+-- T1: admin promotes staff; editor scoped to Hindi
+select pg_temp.as_user('00000000-0000-0000-0000-00000000000a'); set role authenticated;
+update profiles set role='news_editor', languages='{hi}' where email='editor@test.local';
+update profiles set role='district_bureau_chief' where email='chief@test.local';
+update profiles set role='reporter' where email in ('rep1@test.local','rep2@test.local');
+reset role; select 'T1 PASS roles: '||string_agg(role,',' order by email) from profiles;
+
+-- T2: reporter cannot self-promote
+select pg_temp.as_user('00000000-0000-0000-0000-000000000001'); set role authenticated;
+do $$ begin update profiles set role='super_admin' where id=auth.uid(); raise exception 'T2 FAIL';
+exception when others then if sqlerrm like 'T2 FAIL%' then raise; end if; raise notice 'T2 PASS: %', sqlerrm; end $$;
+
+-- T3: reader cannot create articles
+select pg_temp.as_user('00000000-0000-0000-0000-000000000009');
+do $$ begin insert into articles(language_code,slug,headline,body) values('hi','x','Reader article','b'); raise exception 'T3 FAIL';
+exception when others then if sqlerrm like 'T3 FAIL%' then raise; end if; raise notice 'T3 PASS: %', sqlerrm; end $$;
+
+-- T4: reporter drafts, cannot publish directly
+select pg_temp.as_user('00000000-0000-0000-0000-000000000001');
+insert into articles(id,language_code,slug,headline,body) values
+ ('10000000-0000-0000-0000-000000000001','hi','test-story','Test headline for workflow','Body text');
+do $$ begin perform change_article_status('10000000-0000-0000-0000-000000000001','published'); raise exception 'T4 FAIL';
+exception when others then if sqlerrm like 'T4 FAIL%' then raise; end if; raise notice 'T4 PASS: %', sqlerrm; end $$;
+select (change_article_status('10000000-0000-0000-0000-000000000001','submitted','Ready for review')).status as t4b_status;
+
+-- T5: other reporter can neither see nor edit it
+select pg_temp.as_user('00000000-0000-0000-0000-000000000002');
+select case when count(*)=0 then 'T5 PASS invisible' else 'T5 FAIL' end from articles where id='10000000-0000-0000-0000-000000000001';
+
+-- T6: anon cannot see unpublished; cannot insert tips directly
+reset role; select pg_temp.as_user(null); set role anon;
+select case when count(*)=0 then 'T6 PASS anon sees nothing' else 'T6 FAIL' end from live_articles;
+do $$ begin insert into news_tips(title,details) values('hello tip','x'); raise exception 'T6b FAIL';
+exception when others then if sqlerrm like 'T6b FAIL%' then raise; end if; raise notice 'T6b PASS: %', sqlerrm; end $$;
+
+-- T7: bureau chief can approve but not publish
+reset role; select pg_temp.as_user('00000000-0000-0000-0000-00000000000b'); set role authenticated;
+select (change_article_status('10000000-0000-0000-0000-000000000001','approved','Facts checked')).status as t7_approved;
+do $$ begin perform change_article_status('10000000-0000-0000-0000-000000000001','published'); raise exception 'T7 FAIL';
+exception when others then if sqlerrm like 'T7 FAIL%' then raise; end if; raise notice 'T7 PASS: %', sqlerrm; end $$;
+
+-- T8: reporter can no longer edit an approved article
+select pg_temp.as_user('00000000-0000-0000-0000-000000000001');
+update articles set headline='Sneaky change after approval' where id='10000000-0000-0000-0000-000000000001';
+reset role; select case when headline='Test headline for workflow' then 'T8 PASS locked' else 'T8 FAIL' end from articles where id='10000000-0000-0000-0000-000000000001';
+
+-- T9: Hindi editor edits + publishes; version + review logged
+select pg_temp.as_user('00000000-0000-0000-0000-00000000000e'); set role authenticated;
+update articles set headline='Edited headline by editor' where id='10000000-0000-0000-0000-000000000001';
+select (change_article_status('10000000-0000-0000-0000-000000000001','published','Go')).status as t9_status;
+reset role;
+select 'T9 PASS versions='||(select count(*) from article_versions)||' reviews='||(select count(*) from editorial_reviews)
+       ||' notes='||(select string_agg(coalesce(note,'-'),'|' order by created_at) from editorial_reviews);
+
+-- T10: Hindi editor cannot act on English
+select pg_temp.as_user('00000000-0000-0000-0000-000000000001'); set role authenticated;
+insert into articles(id,language_code,slug,headline,body,status) values
+ ('10000000-0000-0000-0000-000000000002','en','english-story','English story headline','Body','submitted');
+select pg_temp.as_user('00000000-0000-0000-0000-00000000000e');
+select case when count(*)=0 then 'T10 PASS language scope' else 'T10 FAIL' end from articles where id='10000000-0000-0000-0000-000000000002';
+
+-- T11: anon sees live article, records views, searches, submits & tracks a tip
+reset role; select pg_temp.as_user(null); set role anon;
+select 'T11 live='||count(*) from live_articles;
+select record_view('10000000-0000-0000-0000-000000000001'); select record_view('10000000-0000-0000-0000-000000000001');
+select record_view('10000000-0000-0000-0000-000000000002'); -- not live: ignored
+select 'T11 views='||view_count from live_articles;
+select 'T11 search hits='||count(*) from search_articles('Edited','hi');
+select 'T11 fuzzy hits='||count(*) from search_articles('Editd headlin',null);
+select submit_news_tip('Road broken in Bettiah','The main road near the station has been broken for three weeks.',null,null,true,'hi',null,'Bettiah') as tip_ref \gset
+select 'T11 tip status='||status from get_tip_status(:'tip_ref');
+do $$ begin perform record_view('10000000-0000-0000-0000-000000000001'); update article_stats set view_count=999999; raise exception 'T11b FAIL';
+exception when others then if sqlerrm like 'T11b FAIL%' then raise; end if; raise notice 'T11b PASS: %', sqlerrm; end $$;
+select case when count(*)=0 then 'T11c PASS anon cannot read tips' else 'T11c FAIL' end from news_tips;
+
+-- T12: scheduled article goes live only after its time
+reset role; select pg_temp.as_user('00000000-0000-0000-0000-00000000000a'); set role authenticated;
+insert into articles(id,language_code,slug,headline,body) values ('10000000-0000-0000-0000-000000000003','hi','sched','Scheduled story here','Body');
+select (change_article_status('10000000-0000-0000-0000-000000000003','scheduled',null, now() + interval '1 hour')).status as t12;
+reset role; set role anon;
+select case when count(*)=0 then 'T12 PASS not live yet' else 'T12 FAIL' end from live_articles where id='10000000-0000-0000-0000-000000000003';
+reset role; set session_replication_role = replica; update articles set scheduled_for = now() - interval '1 minute' where id='10000000-0000-0000-0000-000000000003'; set session_replication_role = origin;
+-- editing a scheduled story after it went live must still work
+update articles set summary='Typo fix after going live' where id='10000000-0000-0000-0000-000000000003';
+set role anon;
+select case when count(*)=1 then 'T12b PASS live after time' else 'T12b FAIL' end from live_articles where id='10000000-0000-0000-0000-000000000003';
+
+-- T13: admin cannot demote themself; audit has rows
+reset role; select pg_temp.as_user('00000000-0000-0000-0000-00000000000a'); set role authenticated;
+do $$ begin update profiles set role='reader' where id=auth.uid(); raise exception 'T13 FAIL';
+exception when others then if sqlerrm like 'T13 FAIL%' then raise; end if; raise notice 'T13 PASS: %', sqlerrm; end $$;
+select 'T13 audit rows='||count(*) from audit_logs;
+reset role;
+
+-- T14: bureau chief (no publish rights) cannot edit a live story
+select pg_temp.as_user('00000000-0000-0000-0000-00000000000b'); set role authenticated;
+do $$ begin update articles set headline='Chief edits live story' where id='10000000-0000-0000-0000-000000000001'; raise exception 'T14 FAIL';
+exception when others then if sqlerrm like 'T14 FAIL%' then raise; end if; raise notice 'T14 PASS: %', sqlerrm; end $$;
+reset role;
