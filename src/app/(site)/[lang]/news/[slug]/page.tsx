@@ -4,6 +4,7 @@ import { notFound, permanentRedirect } from "next/navigation";
 import { ListCard } from "@/components/site/ArticleCard";
 import { ReaderTools } from "@/components/site/ReaderTools";
 import { ShareButtons } from "@/components/site/ShareButtons";
+import { AdSlot } from "@/components/site/AdSlot";
 import { ViewTracker } from "@/components/site/ViewTracker";
 import { SaveButton } from "@/components/site/SaveButton";
 import { StoryBody, type RelatedMap } from "@/components/site/StoryBody";
@@ -134,7 +135,8 @@ export default async function ArticlePage({ params }: P) {
         {a.video_url && youtubeId(a.video_url) && <VideoEmbed url={a.video_url} title={a.headline} />}
         {a.summary && <p className="my-6 border-s-4 border-red ps-4 text-lg font-semibold">{a.summary}</p>}
         {a.article_type === "fact_check" && a.fact_check && <FactCheckCard fc={a.fact_check} d={d} />}
-        <StoryBody body={a.body} related={relatedMap} />
+        <StoryBody body={a.body} related={relatedMap} ad={{ lang, locationId: a.location_id, categoryId: a.category_id }} />
+        {!a.is_sponsored && <AdSlot slot="sidebar" lang={lang} locationId={a.location_id} categoryId={a.category_id} />}
         {a.gallery?.length > 0 && <Gallery items={a.gallery} label={d.gallery} />}
         {a.tags?.length > 0 && (
           <ul className="mt-6 flex flex-wrap gap-2">{a.tags.map((tag) => <li key={tag}><Link href={`/${lang}/tag/${encodeURIComponent(tag)}`} className="rounded-full bg-soft px-3 py-1 text-sm font-semibold hover:bg-red hover:text-white">#{tag}</Link></li>)}</ul>

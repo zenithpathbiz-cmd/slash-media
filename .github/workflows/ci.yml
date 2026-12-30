@@ -53,4 +53,4 @@ jobs:
           ./supabase/test/run-local.sh | tee results.txt
           echo "Passed: $(grep -c PASS results.txt)"
           if grep -qE "FAIL|ERROR" results.txt; then echo "::error::Database tests failed"; exit 1; fi
-          test "$(grep -c PASS results.txt)" -ge 60
+          test "$(grep -c PASS results.txt)" -ge 81

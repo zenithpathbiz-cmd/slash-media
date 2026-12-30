@@ -10,18 +10,22 @@ export async function signIn(_: FormState, form: FormData): Promise<FormState> {
   const db = await serverClient();
   const { error } = await db.auth.signInWithPassword({ email: String(form.get("email")), password: String(form.get("password")) });
   if (error) return { error: error.message };
-  redirect("/newsroom");
+  const next = String(form.get("next") ?? "");
+  redirect(next.startsWith("/") && !next.startsWith("//") ? next : "/newsroom");
 }
 
 export async function signUp(_: FormState, form: FormData): Promise<FormState> {
   const password = String(form.get("password"));
   if (password.length < 10) return { error: "Use at least 10 characters for your password." };
   const db = await serverClient();
+  const advertiser = form.get("portal") === "advertiser";
   const { error } = await db.auth.signUp({
     email: String(form.get("email")), password,
-    options: { data: { full_name: String(form.get("full_name") ?? "") }, emailRedirectTo: `${SITE_URL}/newsroom/auth/callback` },
+    options: { data: { full_name: String(form.get("full_name") ?? "") },
+      emailRedirectTo: `${SITE_URL}/newsroom/auth/callback${advertiser ? "?next=/advertiser/signup" : ""}` },
   });
   if (error) return { error: error.message };
+  if (advertiser) return { ok: "Account created. Confirm your email, then sign in here to add your business details." };
   return { ok: "Account created. Confirm your email, sign in, and fill in your reporter application. Our verification desk will review it." };
 }
 

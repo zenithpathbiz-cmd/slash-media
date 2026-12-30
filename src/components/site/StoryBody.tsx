@@ -4,12 +4,14 @@ import remarkGfm from "remark-gfm";
 import { parseBlocks, type Block } from "@/lib/blocks";
 import { Poll } from "./Poll";
 import { VideoEmbed } from "./StoryParts";
+import { AdSlot } from "./AdSlot";
 
+export type AdContext = { lang: string; locationId?: string | null; categoryId?: string | null };
 export type RelatedMap = Record<string, { href: string; headline: string; image?: string | null }>;
 
 function host(url: string) { try { return new URL(url).hostname.replace(/^www\./, ""); } catch { return url; } }
 
-function BlockView({ b, related }: { b: Block; related: RelatedMap }) {
+function BlockView({ b, related, ad }: { b: Block; related: RelatedMap; ad?: AdContext }) {
   switch (b.type) {
     case "md": return <ReactMarkdown remarkPlugins={[remarkGfm]}>{b.text}</ReactMarkdown>;
     case "youtube": return <VideoEmbed url={b.url} title="Video" />;
@@ -48,7 +50,7 @@ function BlockView({ b, related }: { b: Block; related: RelatedMap }) {
       );
     }
     case "poll": return <Poll id={b.id} />;
-    case "ad": return <div data-ad-slot="article-inline" aria-hidden className="my-6 empty:hidden" />;
+    case "ad": return ad ? <AdSlot slot="article_inline" lang={ad.lang} locationId={ad.locationId} categoryId={ad.categoryId} /> : <div data-ad-slot="article-inline" aria-hidden className="my-6 empty:hidden" />;
     case "source": return <p className="my-3 text-sm text-muted">📄 {b.url ? <a href={b.url} target="_blank" rel="noopener noreferrer">{b.name}</a> : b.name}</p>;
     case "timeline": return (
       <ol className="not-prose my-8 border-s-4 border-red ps-5">
@@ -61,7 +63,7 @@ function BlockView({ b, related }: { b: Block; related: RelatedMap }) {
   }
 }
 
-export function StoryBody({ body, related = {} }: { body: string; related?: RelatedMap }) {
+export function StoryBody({ body, related = {}, ad }: { body: string; related?: RelatedMap; ad?: AdContext }) {
   const blocks = parseBlocks(body);
-  return <div className="prose-news">{blocks.map((b, i) => <BlockView key={i} b={b} related={related} />)}</div>;
+  return <div className="prose-news">{blocks.map((b, i) => <BlockView key={i} b={b} related={related} ad={ad} />)}</div>;
 }

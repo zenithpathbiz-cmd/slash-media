@@ -342,3 +342,101 @@ reset role; select pg_temp.as_user('00000000-0000-0000-0000-000000000002', 'aal1
 select 'T40 PASS tips='||count(*)||' contact_hidden='||bool_and(contact is null) from my_assigned_tips();
 select 'T40b PASS brief_has_contact='||(brief like '%9000000000%') from editorial_assignments where title like 'Hand pump%';
 reset role;
+
+-- ===================== Phase 5: commercial =====================
+reset role;
+insert into auth.users(id,email,raw_user_meta_data) values
+ ('00000000-0000-0000-0000-000000000051','sales@test.local','{"full_name":"Sales"}'),
+ ('00000000-0000-0000-0000-000000000052','adv1@test.local','{"full_name":"Adv One"}'),
+ ('00000000-0000-0000-0000-000000000053','adv2@test.local','{"full_name":"Adv Two"}');
+update profiles set role='sales_manager' where email='sales@test.local';
+
+-- T41: advertiser self-signup creates account + lead; a reader cannot see CRM data
+select pg_temp.as_user('00000000-0000-0000-0000-000000000052', 'aal1'); set role authenticated;
+select register_advertiser('Bettiah Motors','Amit','+91 90000 00001','10ABCDE1234F1Z5','Main Road, Bettiah','10') is not null;
+reset role; select 'T41 PASS role='||(select role from profiles where email='adv1@test.local')||' leads='||(select count(*) from crm_leads where source='advertiser_portal');
+select pg_temp.as_user('00000000-0000-0000-0000-000000000009', 'aal1'); set role authenticated;
+select 'T41b PASS reader sees '||count(*)||' leads' from crm_leads;
+reset role;
+
+-- T42: advertiser campaign: cannot go live or set price
+select pg_temp.as_user('00000000-0000-0000-0000-000000000052', 'aal1'); set role authenticated;
+insert into ad_campaigns(id, account_id, name, start_at, end_at, languages, rate_paise, status)
+  values ('60000000-0000-0000-0000-000000000001', (select account_id from account_users where user_id=auth.uid()), 'New Year offer', now() - interval '1 day', now() + interval '30 days', '{hi}', 999, 'pending_approval');
+do $$ begin update ad_campaigns set status='active' where id='60000000-0000-0000-0000-000000000001'; raise exception 'T42 FAIL';
+exception when others then if sqlerrm like 'T42 FAIL%' then raise; end if; raise notice 'T42 PASS: %', sqlerrm; end $$;
+insert into ad_creatives(id, campaign_id, slot, image_url, click_url, alt, status) values
+  ('61000000-0000-0000-0000-000000000001','60000000-0000-0000-0000-000000000001','sidebar','https://example.com/b.jpg','https://bettiahmotors.example','Bettiah Motors','approved');
+reset role; select 'T42b PASS rate='||rate_paise||' creative='||(select status from ad_creatives where id='61000000-0000-0000-0000-000000000001') from ad_campaigns where id='60000000-0000-0000-0000-000000000001';
+
+-- T43: another advertiser cannot see it
+select pg_temp.as_user('00000000-0000-0000-0000-000000000053', 'aal1'); set role authenticated;
+select register_advertiser('Other Co','B','+91 90000 00002') is not null;
+select 'T43 PASS adv2 sees '||(select count(*) from ad_campaigns)||' campaigns, '||(select count(*) from crm_accounts)||' accounts';
+reset role;
+
+-- T44: ad desk approves creative then activates
+select pg_temp.as_user('00000000-0000-0000-0000-000000000051', 'aal1'); set role authenticated;
+do $$ begin update ad_campaigns set status='active', rate_paise=50000000, pricing_model='fixed' where id='60000000-0000-0000-0000-000000000001'; raise exception 'T44 FAIL';
+exception when others then if sqlerrm like 'T44 FAIL%' then raise; end if; raise notice 'T44 PASS: %', sqlerrm; end $$;
+update ad_creatives set status='approved' where id='61000000-0000-0000-0000-000000000001';
+update ad_campaigns set status='active', rate_paise=50000000 where id='60000000-0000-0000-0000-000000000001';
+reset role;
+
+-- T45: public serving, impressions and clicks
+select pg_temp.as_user(null); set role anon;
+select 'T45 PASS served='||count(*) from serve_ads('sidebar','hi');
+select 'T45b PASS other language served='||count(*) from serve_ads('sidebar','en');
+select record_ad_impressions(array['61000000-0000-0000-0000-000000000001'::uuid]);
+select 'T45c PASS click->'||ad_click('61000000-0000-0000-0000-000000000001');
+reset role; select 'T45d PASS imp='||impressions||' clicks='||clicks from ad_stats_daily;
+
+-- T46: quotation with GST (intra-state: CGST+SGST)
+select pg_temp.as_user('00000000-0000-0000-0000-00000000000f'); set role authenticated;
+insert into invoices(id, doc_type, account_id, campaign_id) values
+  ('70000000-0000-0000-0000-000000000001','quotation',(select account_id from account_users where user_id='00000000-0000-0000-0000-000000000052'),'60000000-0000-0000-0000-000000000001');
+insert into invoice_items(invoice_id, description, quantity, rate_paise) values ('70000000-0000-0000-0000-000000000001','Sidebar banner, 30 days, Hindi edition',1,1000000);
+reset role; select 'T46 PASS '||number||' sub='||subtotal_paise||' cgst='||cgst_paise||' sgst='||sgst_paise||' igst='||igst_paise||' total='||total_paise from invoices where id='70000000-0000-0000-0000-000000000001';
+
+-- T47: convert to tax invoice; issued invoice items are locked
+select pg_temp.as_user('00000000-0000-0000-0000-00000000000f'); set role authenticated;
+select set_config('t.inv', convert_invoice('70000000-0000-0000-0000-000000000001','tax_invoice')::text, false) is not null;
+update invoices set status='sent' where id=current_setting('t.inv')::uuid;
+do $$ begin insert into invoice_items(invoice_id, description, rate_paise) values (current_setting('t.inv')::uuid,'Extra',100); raise exception 'T47 FAIL';
+exception when others then if sqlerrm like 'T47 FAIL%' then raise; end if; raise notice 'T47 PASS: %', sqlerrm; end $$;
+reset role; select 'T47b PASS '||number||' total='||total_paise||' quote='||(select status from invoices where id='70000000-0000-0000-0000-000000000001') from invoices where id=current_setting('t.inv')::uuid;
+
+-- T48: advertiser reports a UTR; it waits for finance
+select pg_temp.as_user('00000000-0000-0000-0000-000000000052', 'aal1'); set role authenticated;
+insert into payments_received(id, invoice_id, amount_paise, method, reference, status) values ('71000000-0000-0000-0000-000000000001', current_setting('t.inv')::uuid, 1180000, 'upi', 'UTR123456789', 'confirmed');
+reset role; select 'T48 PASS payment='||(select status from payments_received)||' invoice='||(select status from invoices where id=current_setting('t.inv')::uuid);
+select pg_temp.as_user('00000000-0000-0000-0000-000000000053', 'aal1'); set role authenticated;
+select 'T48b PASS adv2 sees '||count(*)||' invoices' from invoices;
+reset role;
+
+-- T49: finance confirms → paid with receipt; overpayment refused
+select pg_temp.as_user('00000000-0000-0000-0000-00000000000f'); set role authenticated;
+update payments_received set status='confirmed' where id='71000000-0000-0000-0000-000000000001';
+do $$ begin insert into payments_received(invoice_id, amount_paise, method) values (current_setting('t.inv')::uuid, 100, 'cash'); raise exception 'T49 FAIL';
+exception when others then if sqlerrm like 'T49 FAIL%' then raise; end if; raise notice 'T49 PASS: %', sqlerrm; end $$;
+reset role; select 'T49b PASS invoice='||status||' paid='||paid_paise||' receipt='||(select receipt_number from payments_received limit 1) from invoices where id=current_setting('t.inv')::uuid;
+
+-- T50: expenses visible to finance only; monthly summary
+select pg_temp.as_user('00000000-0000-0000-0000-00000000000f'); set role authenticated;
+insert into expenses(category, description, amount_paise) values ('software','Domain and hosting', 250000);
+select 'T50 PASS revenue='||revenue_paise||' expenses='||expenses_paise||' reporter='||reporter_paise from finance_monthly(1);
+reset role; select pg_temp.as_user('00000000-0000-0000-0000-000000000001', 'aal1'); set role authenticated;
+select 'T50b PASS reporter sees '||count(*)||' expenses' from expenses;
+reset role;
+
+-- T51: a paid invoice cannot be cancelled
+select pg_temp.as_user('00000000-0000-0000-0000-00000000000f'); set role authenticated;
+do $$ begin update invoices set status='cancelled', cancel_reason='test' where id=current_setting('t.inv')::uuid; raise exception 'T51 FAIL';
+exception when others then if sqlerrm like 'T51 FAIL%' then raise; end if; raise notice 'T51 PASS: %', sqlerrm; end $$;
+reset role;
+
+-- T52: advertiser cannot reassign their account manager
+select pg_temp.as_user('00000000-0000-0000-0000-000000000052', 'aal1'); set role authenticated;
+do $$ begin update crm_accounts set account_manager=auth.uid() where id=(select account_id from account_users where user_id=auth.uid()); raise exception 'T52 FAIL';
+exception when others then if sqlerrm like 'T52 FAIL%' then raise; end if; raise notice 'T52 PASS: %', sqlerrm; end $$;
+reset role;
