@@ -216,187 +216,193 @@ async function runOutsource(opts: { budgetMs?: number; force?: boolean } = {}): 
     await db.auth.signOut();
     return r;
   };
-  const cfg = await loadConfig(db);
-  summary.mode = cfg.mode;
-  if (cfg.mode === "off" && !opts.force) return finish("The News Outsource Agent is switched off.");
+  try {
+    const cfg = await loadConfig(db);
+    summary.mode = cfg.mode;
+    if (cfg.mode === "off" && !opts.force) return finish("The News Outsource Agent is switched off.");
 
-  // 1. Collect
-  const feedUrls = [...new Set([...cfg.feeds, ...cfg.topics.flatMap((t) => [googleFeed(t, "hi"), googleFeed(t, "en")])])].slice(0, 30);
-  const lists = await Promise.all(feedUrls.map(readFeed));
-  summary.feeds = feedUrls.map((feed, i) => ({ feed, items: lists[i].length }));
-  const byUrl = new Map<string, Item>();
-  lists.flat().forEach((i) => { if (!byUrl.has(i.url)) byUrl.set(i.url, i); });
-  const items = [...byUrl.values()].slice(0, 400);
-  if (!items.length) return finish("No feed returned any item.", false);
+    // 1. Collect
+    const feedUrls = [...new Set([...cfg.feeds, ...cfg.topics.flatMap((t) => [googleFeed(t, "hi"), googleFeed(t, "en")])])].slice(0, 30);
+    const lists = await Promise.all(feedUrls.map(readFeed));
+    summary.feeds = feedUrls.map((feed, i) => ({ feed, items: lists[i].length }));
+    const byUrl = new Map<string, Item>();
+    lists.flat().forEach((i) => { if (!byUrl.has(i.url)) byUrl.set(i.url, i); });
+    const items = [...byUrl.values()].slice(0, 400);
+    if (!items.length) return finish("No feed returned any item.", false);
 
-  // 2. What have we seen before?
-  const seen = new Map<string, string>();
-  for (let i = 0; i < items.length; i += 100) {
-    const { data } = await db.from("outsource_items").select("url,status").in("url", items.slice(i, i + 100).map((x) => x.url));
-    (data ?? []).forEach((r) => seen.set(r.url, r.status));
-  }
-  const fresh = items.filter((i) => !seen.has(i.url));
-  summary.newItems = fresh.length;
-  if (fresh.length) {
-    await db.from("outsource_items").upsert(fresh.map((i) => ({
-      url: i.url.slice(0, 2000), title: i.title, source_name: i.source, source_domain: i.domain, feed: i.feed.slice(0, 2000),
-      language: i.language || null, published_at: i.published,
-    })), { onConflict: "url", ignoreDuplicates: true });
-  }
-  if (!fresh.length) return finish("Nothing new in the feeds.");
-
-  // 3. Pick events (candidates: everything not already used; corroboration from all of them)
-  const usable = items.filter((i) => !["picked", "published", "review", "rejected"].includes(seen.get(i.url) ?? ""));
-  const candidates = usable.slice(0, 160);
-  const { data: ours } = await db.from("articles").select("headline,language_code").gte("updated_at", new Date(Date.now() - 48 * 3600e3).toISOString())
-    .in("status", ["published", "scheduled", "submitted", "in_review", "approved"]).order("updated_at", { ascending: false }).limit(120);
-  const pick = await ask("fast", PickSchema, `TASK: You are the night editor of the SLASH AI News Desk. From these feed items (any language),
-group the items about the same event and choose the events most worth a story for readers in Bihar: Bihar first, then
-India, then world news with an impact on India. Skip celebrity gossip, astrology, listicles, promotions and anything already
-in OUR RECENT HEADLINES. Never-auto-publish list: ${cfg.never_auto_publish.join("; ") || "none"}.
-
-FEED ITEMS (id · source · title):
-${candidates.map((c, i) => `${i} · ${c.source} (${c.domain}) · ${c.title}`).join("\n")}
-
-OUR RECENT HEADLINES:
-${(ours ?? []).map((o) => `- [${o.language_code}] ${o.headline}`).join("\n") || "(none)"}`, 3000);
-  summary.tokens += pick.tokens;
-
-  const events = pick.out.events
-    .filter((e) => !e.already_covered && e.newsworthiness >= 6 && e.item_ids.some((id) => candidates[id] && fresh.includes(candidates[id])))
-    .slice(0, Math.max(1, Math.min(cfg.stories_per_run, 6)));
-  if (!events.length) return finish("No new event was important enough.");
-
-  const { data: cats } = await db.from("categories").select("id,slug");
-  const langs = [cfg.primary_language, ...cfg.languages.filter((l) => l !== cfg.primary_language)].filter((l) => DEFAULT_LANGUAGES.some((d) => d.code === l));
-
-  for (const ev of events) {
-    if (Date.now() - started > budget - 70_000) break; // leave time to finish cleanly
-    const evItems = ev.item_ids.map((id) => candidates[id]).filter(Boolean);
-    const urls = evItems.map((i) => i.url);
-    await db.from("outsource_items").update({ status: "picked" }).in("url", urls);
-    const mark = (status: string, note: string, articleId?: string) =>
-      db.from("outsource_items").update({ status, note: note.slice(0, 1000), article_id: articleId ?? null }).in("url", urls);
-
-    try {
-      // 4. Read the sources (up to 4 different domains)
-      const chosen: Item[] = [];
-      for (const i of evItems) if (!chosen.some((c) => c.domain === i.domain) && chosen.length < 4) chosen.push(i);
-      const texts = await Promise.all(chosen.map((i) => readPage(i.url)));
-      const sources: Source[] = chosen.map((i, k) => ({ name: i.source || i.domain, domain: i.domain, url: i.url, title: i.title, text: texts[k] || i.description }));
-      const readable = sources.filter((x) => x.text.length > 200);
-      const sourceBlock = sources.map((x, k) => `SOURCE ${k + 1}: ${x.name} (${x.domain}) — ${x.title}\n${x.url}\n"""\n${x.text || "(only the headline is available)"}\n"""`).join("\n\n");
-      if (!readable.length) {
-        await mark("rejected", "No source text could be read");
-        summary.stories.push({ title: ev.working_title, status: "rejected", reason: "No source page could be read; not enough to write a verified story." });
-        continue;
-      }
-
-      // 5. Write in SLASH style (primary edition)
-      const write = await ask("smart", WriteSchema, `TASK: Write a SLASH ${ev.category} story in ${languageName(langs[0])} (${langs[0]}) about: ${ev.working_title}.
-
-${sourceBlock}`, 5000, OUTSOURCE_RULES);
-      summary.tokens += write.tokens;
-      const w = write.out;
-
-      // 6. Independent verification (fresh call; the checker did not write the story)
-      const check = await ask("smart", VerifySchema, `TASK: You are the standards editor. Compare the DRAFT with the SOURCE TEXTS sentence by sentence.
-List every statement in the draft that no source supports, every copied passage, every legal risk.
-Never-auto-publish list: ${cfg.never_auto_publish.join("; ") || "none"}.
-verdict "publish" only if: nothing unsupported, nothing copied, no legal flags, not sensitive, risk low.
-verdict "reject" if the event is a rumour, promotional, or the sources are too thin.
-
-${sourceBlock}
-
-DRAFT:
-Headline: ${w.headline}
-Subheadline: ${w.subheadline}
-${w.body}`, 2500);
-      summary.tokens += check.tokens;
-      const v = check.out;
-
-      // 7. Gates
-      const indep = independent(readable.length >= 2 ? readable : sources);
-      const failed: string[] = [];
-      if (cfg.mode !== "auto") failed.push(`mode is ${cfg.mode}`);
-      if (v.verdict !== "publish") failed.push(`checker verdict: ${v.verdict}`);
-      if (v.risk_level !== "low") failed.push(`risk ${v.risk_level}`);
-      if (v.unsupported_claims.length) failed.push(`${v.unsupported_claims.length} unsupported claim(s)`);
-      if (v.copied_passages.length) failed.push("copied text");
-      if (v.legal_flags.length) failed.push("legal flags");
-      if (v.is_opinion_or_rumour) failed.push("rumour / opinion");
-      if (v.sensitive_topic || ev.sensitive_topic) failed.push(`sensitive topic: ${v.sensitive_topic || ev.sensitive_topic}`);
-      if (indep < cfg.min_independent_sources) failed.push(`only ${indep} independent source(s)`);
-      if (w.confidence < 0.7) failed.push(`confidence ${w.confidence}`);
-      if (v.verdict === "reject") {
-        await mark("rejected", v.reason);
-        summary.stories.push({ title: w.headline, status: "rejected", reason: v.reason });
-        continue;
-      }
-      let status: "published" | "submitted" = failed.length ? "submitted" : "published";
-
-      const verification = {
-        agent: "news_outsource", models: [write.model, check.model], checked_at: new Date().toISOString(),
-        sources: sources.map(({ name, domain, url, title }) => ({ name, domain, url, title, read: readable.some((r) => r.url === url) })),
-        independent_sources: indep, confidence: w.confidence, claims: w.claims, conflicts: w.conflicts,
-        checker: v, gates_failed: failed,
-      };
-      const base = {
-        article_type: "news", byline: "SLASH AI Desk", category_id: cats?.find((c) => c.slug === ev.category)?.id ?? null,
-        source_attribution: `${sources.map((x) => x.name).join(", ")} — AI-assisted, cross-checked by SLASH AI Desk`.slice(0, 500),
-        ai_verification: verification, is_ai_generated: true,
-      };
-
-      // 8. Save the primary edition (fall back to review if the database refuses to publish)
-      const insert = async (row: Record<string, unknown>, st: string) =>
-        db.from("articles").insert({ ...base, ...row, status: st }).select("id,translation_group").single();
-      const primary = {
-        language_code: langs[0], slug: `${slugify(w.headline).slice(0, 90)}-${Math.random().toString(36).slice(2, 6)}`,
-        headline: w.headline.slice(0, 300), subheadline: w.subheadline.slice(0, 500) || null, summary: w.summary.slice(0, 1000) || null,
-        body: w.body.slice(0, 200000), tags: w.tags.slice(0, 10).map((t) => t.slice(0, 60)),
-      };
-      let res = await insert(primary, status);
-      if (res.error && status === "published") { failed.push(`database: ${res.error.message}`); status = "submitted"; res = await insert(primary, status); }
-      if (res.error || !res.data) throw new Error(res.error?.message ?? "insert failed");
-      const art = res.data;
-      await db.from("article_sources").insert(sources.map((x) => ({ article_id: art.id, name: x.name.slice(0, 200), source_type: OFFICIAL.test(x.domain) ? "official" : "media", url: x.url, description: x.title.slice(0, 1000) })));
-      await db.from("editorial_comments").insert({ article_id: art.id, body: [
-        `SLASH AI Desk — ${status === "published" ? "auto-published" : "sent for human review"}`,
-        failed.length ? `Why not auto-published: ${failed.join("; ")}` : "All safety gates passed.",
-        `Checker: ${v.reason}`,
-        ...v.unsupported_claims.map((c) => `☐ Unsupported: ${c}`),
-        ...v.legal_flags.map((f) => `⚠ ${f.issue}: ${f.text}`),
-        ...w.conflicts.map((c) => `↔ Sources disagree: ${c}`),
-      ].join("\n").slice(0, 4000) });
-
-      // 9. Other editions
-      const editions = [langs[0]];
-      for (const lang of langs.slice(1)) {
-        if (Date.now() - started > budget - 35_000) break;
-        try {
-          const ctx = { input: { language: lang }, languageName, article: { ...primary, article_type: "news", byline: "SLASH AI Desk", source_attribution: base.source_attribution, category: ev.category, place: w.place, sources: [], subheadline: primary.subheadline, summary: primary.summary } };
-          const tr = await ask("smart", TASK_DEFS.translate.schema as z.ZodType<{ headline: string; subheadline: string; summary: string; body: string; tags: string[] }>,
-            TASK_DEFS.translate.prompt(ctx), 6000, OUTSOURCE_RULES);
-          summary.tokens += tr.tokens;
-          const row = {
-            translation_group: art.translation_group, language_code: lang, slug: `${primary.slug}-${lang}`.slice(0, 200),
-            headline: tr.out.headline.slice(0, 300), subheadline: tr.out.subheadline.slice(0, 500) || null, summary: tr.out.summary.slice(0, 1000) || null,
-            body: tr.out.body.slice(0, 200000), tags: tr.out.tags.slice(0, 10).map((t) => t.slice(0, 60)),
-          };
-          let t = await insert(row, status);
-          if (t.error && status === "published") t = await insert(row, "submitted");
-          if (!t.error) editions.push(lang);
-        } catch { /* one failed edition must not stop the others */ }
-      }
-
-      await mark(status === "published" ? "published" : "review", failed.join("; ") || "published", art.id);
-      summary.stories.push({ title: w.headline, status: status === "published" ? "published" : "review", reason: failed.join("; ") || "All gates passed", articleId: art.id, editions });
-    } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e);
-      await mark("failed", msg);
-      summary.stories.push({ title: ev.working_title, status: "failed", reason: msg.slice(0, 200) });
+    // 2. What have we seen before?
+    const seen = new Map<string, string>();
+    for (let i = 0; i < items.length; i += 100) {
+      const { data } = await db.from("outsource_items").select("url,status").in("url", items.slice(i, i + 100).map((x) => x.url));
+      (data ?? []).forEach((r) => seen.set(r.url, r.status));
     }
-  }
+    const fresh = items.filter((i) => !seen.has(i.url));
+    summary.newItems = fresh.length;
+    if (fresh.length) {
+      await db.from("outsource_items").upsert(fresh.map((i) => ({
+        url: i.url.slice(0, 2000), title: i.title, source_name: i.source, source_domain: i.domain, feed: i.feed.slice(0, 2000),
+        language: i.language || null, published_at: i.published,
+      })), { onConflict: "url", ignoreDuplicates: true });
+    }
+    if (!fresh.length) return finish("Nothing new in the feeds.");
 
-  return finish();
+    // 3. Pick events (candidates: everything not already used; corroboration from all of them)
+    const usable = items.filter((i) => !["picked", "published", "review", "rejected"].includes(seen.get(i.url) ?? ""));
+    const candidates = usable.slice(0, 160);
+    const { data: ours } = await db.from("articles").select("headline,language_code").gte("updated_at", new Date(Date.now() - 48 * 3600e3).toISOString())
+      .in("status", ["published", "scheduled", "submitted", "in_review", "approved"]).order("updated_at", { ascending: false }).limit(120);
+    const pick = await ask("fast", PickSchema, `TASK: You are the night editor of the SLASH AI News Desk. From these feed items (any language),
+  group the items about the same event and choose the events most worth a story for readers in Bihar: Bihar first, then
+  India, then world news with an impact on India. Skip celebrity gossip, astrology, listicles, promotions and anything already
+  in OUR RECENT HEADLINES. Never-auto-publish list: ${cfg.never_auto_publish.join("; ") || "none"}.
+
+  FEED ITEMS (id · source · title):
+  ${candidates.map((c, i) => `${i} · ${c.source} (${c.domain}) · ${c.title}`).join("\n")}
+
+  OUR RECENT HEADLINES:
+  ${(ours ?? []).map((o) => `- [${o.language_code}] ${o.headline}`).join("\n") || "(none)"}`, 3000);
+    summary.tokens += pick.tokens;
+
+    const events = pick.out.events
+      .filter((e) => !e.already_covered && e.newsworthiness >= 6 && e.item_ids.some((id) => candidates[id] && fresh.includes(candidates[id])))
+      .slice(0, Math.max(1, Math.min(cfg.stories_per_run, 6)));
+    if (!events.length) return finish("No new event was important enough.");
+
+    const { data: cats } = await db.from("categories").select("id,slug");
+    const langs = [cfg.primary_language, ...cfg.languages.filter((l) => l !== cfg.primary_language)].filter((l) => DEFAULT_LANGUAGES.some((d) => d.code === l));
+
+    for (const ev of events) {
+      if (Date.now() - started > budget - 70_000) break; // leave time to finish cleanly
+      const evItems = ev.item_ids.map((id) => candidates[id]).filter(Boolean);
+      const urls = evItems.map((i) => i.url);
+      await db.from("outsource_items").update({ status: "picked" }).in("url", urls);
+      const mark = (status: string, note: string, articleId?: string) =>
+        db.from("outsource_items").update({ status, note: note.slice(0, 1000), article_id: articleId ?? null }).in("url", urls);
+
+      try {
+        // 4. Read the sources (up to 4 different domains)
+        const chosen: Item[] = [];
+        for (const i of evItems) if (!chosen.some((c) => c.domain === i.domain) && chosen.length < 4) chosen.push(i);
+        const texts = await Promise.all(chosen.map((i) => readPage(i.url)));
+        const sources: Source[] = chosen.map((i, k) => ({ name: i.source || i.domain, domain: i.domain, url: i.url, title: i.title, text: texts[k] || i.description }));
+        const readable = sources.filter((x) => x.text.length > 200);
+        const sourceBlock = sources.map((x, k) => `SOURCE ${k + 1}: ${x.name} (${x.domain}) — ${x.title}\n${x.url}\n"""\n${x.text || "(only the headline is available)"}\n"""`).join("\n\n");
+        if (!readable.length) {
+          await mark("rejected", "No source text could be read");
+          summary.stories.push({ title: ev.working_title, status: "rejected", reason: "No source page could be read; not enough to write a verified story." });
+          continue;
+        }
+
+        // 5. Write in SLASH style (primary edition)
+        const write = await ask("smart", WriteSchema, `TASK: Write a SLASH ${ev.category} story in ${languageName(langs[0])} (${langs[0]}) about: ${ev.working_title}.
+
+  ${sourceBlock}`, 5000, OUTSOURCE_RULES);
+        summary.tokens += write.tokens;
+        const w = write.out;
+
+        // 6. Independent verification (fresh call; the checker did not write the story)
+        const check = await ask("smart", VerifySchema, `TASK: You are the standards editor. Compare the DRAFT with the SOURCE TEXTS sentence by sentence.
+  List every statement in the draft that no source supports, every copied passage, every legal risk.
+  Never-auto-publish list: ${cfg.never_auto_publish.join("; ") || "none"}.
+  verdict "publish" only if: nothing unsupported, nothing copied, no legal flags, not sensitive, risk low.
+  verdict "reject" if the event is a rumour, promotional, or the sources are too thin.
+
+  ${sourceBlock}
+
+  DRAFT:
+  Headline: ${w.headline}
+  Subheadline: ${w.subheadline}
+  ${w.body}`, 2500);
+        summary.tokens += check.tokens;
+        const v = check.out;
+
+        // 7. Gates
+        const indep = independent(readable.length >= 2 ? readable : sources);
+        const failed: string[] = [];
+        if (cfg.mode !== "auto") failed.push(`mode is ${cfg.mode}`);
+        if (v.verdict !== "publish") failed.push(`checker verdict: ${v.verdict}`);
+        if (v.risk_level !== "low") failed.push(`risk ${v.risk_level}`);
+        if (v.unsupported_claims.length) failed.push(`${v.unsupported_claims.length} unsupported claim(s)`);
+        if (v.copied_passages.length) failed.push("copied text");
+        if (v.legal_flags.length) failed.push("legal flags");
+        if (v.is_opinion_or_rumour) failed.push("rumour / opinion");
+        if (v.sensitive_topic || ev.sensitive_topic) failed.push(`sensitive topic: ${v.sensitive_topic || ev.sensitive_topic}`);
+        if (indep < cfg.min_independent_sources) failed.push(`only ${indep} independent source(s)`);
+        if (w.confidence < 0.7) failed.push(`confidence ${w.confidence}`);
+        if (v.verdict === "reject") {
+          await mark("rejected", v.reason);
+          summary.stories.push({ title: w.headline, status: "rejected", reason: v.reason });
+          continue;
+        }
+        let status: "published" | "submitted" = failed.length ? "submitted" : "published";
+
+        const verification = {
+          agent: "news_outsource", models: [write.model, check.model], checked_at: new Date().toISOString(),
+          sources: sources.map(({ name, domain, url, title }) => ({ name, domain, url, title, read: readable.some((r) => r.url === url) })),
+          independent_sources: indep, confidence: w.confidence, claims: w.claims, conflicts: w.conflicts,
+          checker: v, gates_failed: failed,
+        };
+        const base = {
+          article_type: "news", byline: "SLASH AI Desk", category_id: cats?.find((c) => c.slug === ev.category)?.id ?? null,
+          source_attribution: `${sources.map((x) => x.name).join(", ")} — AI-assisted, cross-checked by SLASH AI Desk`.slice(0, 500),
+          ai_verification: verification, is_ai_generated: true,
+        };
+
+        // 8. Save the primary edition (fall back to review if the database refuses to publish)
+        const insert = async (row: Record<string, unknown>, st: string) =>
+          db.from("articles").insert({ ...base, ...row, status: st }).select("id,translation_group").single();
+        const primary = {
+          language_code: langs[0], slug: `${slugify(w.headline).slice(0, 90)}-${Math.random().toString(36).slice(2, 6)}`,
+          headline: w.headline.slice(0, 300), subheadline: w.subheadline.slice(0, 500) || null, summary: w.summary.slice(0, 1000) || null,
+          body: w.body.slice(0, 200000), tags: w.tags.slice(0, 10).map((t) => t.slice(0, 60)),
+        };
+        let res = await insert(primary, status);
+        if (res.error && status === "published") { failed.push(`database: ${res.error.message}`); status = "submitted"; res = await insert(primary, status); }
+        if (res.error || !res.data) throw new Error(res.error?.message ?? "insert failed");
+        const art = res.data;
+        await db.from("article_sources").insert(sources.map((x) => ({ article_id: art.id, name: x.name.slice(0, 200), source_type: OFFICIAL.test(x.domain) ? "official" : "media", url: x.url, description: x.title.slice(0, 1000) })));
+        await db.from("editorial_comments").insert({ article_id: art.id, body: [
+          `SLASH AI Desk — ${status === "published" ? "auto-published" : "sent for human review"}`,
+          failed.length ? `Why not auto-published: ${failed.join("; ")}` : "All safety gates passed.",
+          `Checker: ${v.reason}`,
+          ...v.unsupported_claims.map((c) => `☐ Unsupported: ${c}`),
+          ...v.legal_flags.map((f) => `⚠ ${f.issue}: ${f.text}`),
+          ...w.conflicts.map((c) => `↔ Sources disagree: ${c}`),
+        ].join("\n").slice(0, 4000) });
+
+        // 9. Other editions
+        const editions = [langs[0]];
+        for (const lang of langs.slice(1)) {
+          if (Date.now() - started > budget - 35_000) break;
+          try {
+            const ctx = { input: { language: lang }, languageName, article: { ...primary, article_type: "news", byline: "SLASH AI Desk", source_attribution: base.source_attribution, category: ev.category, place: w.place, sources: [], subheadline: primary.subheadline, summary: primary.summary } };
+            const tr = await ask("smart", TASK_DEFS.translate.schema as z.ZodType<{ headline: string; subheadline: string; summary: string; body: string; tags: string[] }>,
+              TASK_DEFS.translate.prompt(ctx), 6000, OUTSOURCE_RULES);
+            summary.tokens += tr.tokens;
+            const row = {
+              translation_group: art.translation_group, language_code: lang, slug: `${primary.slug}-${lang}`.slice(0, 200),
+              headline: tr.out.headline.slice(0, 300), subheadline: tr.out.subheadline.slice(0, 500) || null, summary: tr.out.summary.slice(0, 1000) || null,
+              body: tr.out.body.slice(0, 200000), tags: tr.out.tags.slice(0, 10).map((t) => t.slice(0, 60)),
+            };
+            let t = await insert(row, status);
+            if (t.error && status === "published") t = await insert(row, "submitted");
+            if (!t.error) editions.push(lang);
+          } catch { /* one failed edition must not stop the others */ }
+        }
+
+        await mark(status === "published" ? "published" : "review", failed.join("; ") || "published", art.id);
+        summary.stories.push({ title: w.headline, status: status === "published" ? "published" : "review", reason: failed.join("; ") || "All gates passed", articleId: art.id, editions });
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : String(e);
+        await mark("failed", msg);
+        summary.stories.push({ title: ev.working_title, status: "failed", reason: msg.slice(0, 200) });
+      }
+    }
+
+    return finish();
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    const hint = /credit card|402|403|insufficient|quota|budget/i.test(msg) ? " — check AI Gateway: credit card, credits and the key's budget" : "";
+    return finish(`Stopped: ${msg.slice(0, 300)}${hint}`, false);
+  }
 }
