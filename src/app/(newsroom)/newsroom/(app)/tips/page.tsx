@@ -1,8 +1,6 @@
 import { revalidatePath } from "next/cache";
-import { redirect } from "next/navigation";
 import { PageTitle } from "@/components/newsroom/Shell";
 import { requireNewsroom } from "@/lib/auth";
-import { isEditor } from "@/lib/roles";
 
 const STATUSES = ["new", "reviewing", "verified", "rejected", "converted"];
 
@@ -17,8 +15,7 @@ async function updateTip(form: FormData) {
 
 export default async function Tips({ searchParams }: { searchParams: Promise<{ status?: string }> }) {
   const { status = "new" } = await searchParams;
-  const { db, profile } = await requireNewsroom();
-  if (!isEditor(profile.role)) redirect("/newsroom");
+  const { db } = await requireNewsroom("tips.manage");
   const { data } = await db.from("news_tips").select("*, district:geographic_locations(names)").eq("status", status).order("created_at", { ascending: false }).limit(100);
   return (
     <>

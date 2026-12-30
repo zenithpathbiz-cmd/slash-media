@@ -13,7 +13,7 @@ const ist = (d: string) => new Date(d).toLocaleString("en-IN", { timeZone: "Asia
 export default async function EditArticle({ params, searchParams }: P) {
   const { id } = await params;
   const sp = await searchParams;
-  const { db, profile, uid } = await requireNewsroom();
+  const { db, profile, uid, permissions } = await requireNewsroom();
   const { data: a } = await db.from("articles").select("*").eq("id", id).maybeSingle();
   if (!a) notFound();
   const [opts, { data: reviews }, { data: versions }, { data: siblings }, { data: stats }] = await Promise.all([
@@ -25,9 +25,9 @@ export default async function EditArticle({ params, searchParams }: P) {
   ]);
   const isAuthor = a.author_id === uid;
   const status = a.status as Status;
-  const editor = isEditor(profile.role);
+  const editor = isEditor(permissions);
   const readOnly = !(editor || (isAuthor && ["draft", "submitted", "changes_requested"].includes(status)));
-  const actions = availableActions(profile.role, status, isAuthor);
+  const actions = availableActions(permissions, status, isAuthor);
   const existing = new Set((siblings ?? []).map((s) => s.language_code));
   const missingLangs = opts.languages.filter((l) => !existing.has(l.value));
   const live = status === "published" || (status === "scheduled" && a.scheduled_for && new Date(a.scheduled_for) <= new Date());
@@ -61,7 +61,7 @@ export default async function EditArticle({ params, searchParams }: P) {
         </section>
       )}
 
-      <ArticleEditor uid={uid} readOnly={readOnly} canFeature={canPublish(profile.role)} {...opts} article={a as EditorArticle} />
+      <ArticleEditor uid={uid} readOnly={readOnly} canFeature={canPublish(permissions)} {...opts} article={a as EditorArticle} />
 
       <div className="mt-6 grid gap-6 lg:grid-cols-3">
         <section className="rounded-lg bg-white p-4 text-sm shadow-sm">
@@ -112,7 +112,7 @@ export default async function EditArticle({ params, searchParams }: P) {
               <button className="rounded-full border-2 border-ink px-3 py-1 font-bold">Publish correction</button>
             </form>
           )}
-          {status === "draft" && (isAuthor || profile.role === "super_admin") && (
+          {status === "draft" && (isAuthor || permissions.has("articles.delete")) && (
             <form action={deleteDraft}><input type="hidden" name="id" value={id} /><button className="text-xs text-red underline">Delete this draft</button></form>
           )}
         </section>

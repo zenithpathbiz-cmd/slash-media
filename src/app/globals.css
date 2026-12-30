@@ -8,12 +8,18 @@
   --color-soft: #f5f4f2;
   --color-line: #e6e3df;
   --color-muted: #6b6762;
-  --font-sans: "Inter", "Noto Sans Devanagari", "Nirmala UI", "Mangal", system-ui, -apple-system, "Segoe UI", sans-serif;
-  --font-display: "Inter Tight", "Noto Sans Devanagari", "Nirmala UI", system-ui, sans-serif;
-  --font-urdu: "Noto Nastaliq Urdu", "Jameel Noori Nastaleeq", "Nirmala UI", serif;
+}
+
+/* Brand typography: Latin in Inter / Inter Tight, Devanagari in Noto Sans Devanagari, Urdu in Noto Nastaliq.
+   Font files are self-hosted via next/font (src/lib/fonts.ts). */
+:root {
+  --font-sans: var(--font-inter), var(--font-deva), "Nirmala UI", "Mangal", system-ui, sans-serif;
+  --font-display: var(--font-inter-tight), var(--font-deva), "Nirmala UI", system-ui, sans-serif;
+  --font-urdu: var(--font-nastaliq), "Jameel Noori Nastaleeq", "Nirmala UI", serif;
 }
 
 :root { color-scheme: light; }
+html.dark { color-scheme: dark; }
 html { -webkit-text-size-adjust: 100%; }
 body { background: var(--color-paper); color: var(--color-ink); font-family: var(--font-sans); }
 [dir="rtl"] body, [lang="ur"] body { font-family: var(--font-urdu); line-height: 1.9; }

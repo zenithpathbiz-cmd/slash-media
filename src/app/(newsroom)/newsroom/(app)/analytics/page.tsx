@@ -6,7 +6,7 @@ import { daysAgoDate } from "@/lib/time";
 export default async function Analytics({ searchParams }: { searchParams: Promise<{ days?: string }> }) {
   const { days: d = "14" } = await searchParams;
   const days = [7, 14, 30, 90].includes(Number(d)) ? Number(d) : 14;
-  const { db } = await requireNewsroom();
+  const { db } = await requireNewsroom("analytics.view");
   const since = daysAgoDate(days);
   const [{ data: daily }, { data: districts }] = await Promise.all([
     db.from("article_views_daily").select("day,views,article:articles(id,headline,language_code,location_id,author_id,byline)").gte("day", since).limit(20000),

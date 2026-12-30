@@ -10,8 +10,11 @@ insert into auth.users(id,email,raw_user_meta_data) values
 -- bootstrap (as postgres, like the SQL editor)
 update profiles set role='super_admin' where email='admin@test.local';
 
-create or replace function pg_temp.as_user(p uuid) returns void language plpgsql as $$
-begin perform set_config('request.jwt.claim.sub', coalesce(p::text,''), false); end $$;
+create or replace function pg_temp.as_user(p uuid, aal text default 'aal2') returns void language plpgsql as $$
+begin
+  perform set_config('request.jwt.claim.sub', coalesce(p::text,''), false);
+  perform set_config('request.jwt.claims', json_build_object('sub', p, 'aal', aal)::text, false);
+end $$;
 
 -- T1: admin promotes staff; editor scoped to Hindi
 select pg_temp.as_user('00000000-0000-0000-0000-00000000000a'); set role authenticated;
@@ -111,4 +114,40 @@ reset role;
 select pg_temp.as_user('00000000-0000-0000-0000-00000000000b'); set role authenticated;
 do $$ begin update articles set headline='Chief edits live story' where id='10000000-0000-0000-0000-000000000001'; raise exception 'T14 FAIL';
 exception when others then if sqlerrm like 'T14 FAIL%' then raise; end if; raise notice 'T14 PASS: %', sqlerrm; end $$;
+reset role;
+
+-- T15: privileged role without MFA (aal1) has no permissions
+select pg_temp.as_user('00000000-0000-0000-0000-00000000000a', 'aal1'); set role authenticated;
+select case when public.has_permission('users.manage') then 'T15 FAIL' else 'T15 PASS admin needs MFA' end;
+do $$ begin update profiles set role='reporter' where email='rep2@test.local'; if found then raise exception 'T15b FAIL'; end if; raise notice 'T15b PASS: no rows changed without MFA';
+exception when others then if sqlerrm like 'T15b FAIL%' then raise; end if; raise notice 'T15b PASS: %', sqlerrm; end $$;
+reset role;
+
+-- T16: reporter (non-privileged) works at aal1; cannot edit the permission matrix
+select pg_temp.as_user('00000000-0000-0000-0000-000000000001', 'aal1'); set role authenticated;
+select case when public.has_permission('articles.create') then 'T16 PASS reporter can create at aal1' else 'T16 FAIL' end;
+do $$ begin insert into role_permissions(role_code, permission_code) values ('reporter','articles.publish'); raise exception 'T16b FAIL';
+exception when others then if sqlerrm like 'T16b FAIL%' then raise; end if; raise notice 'T16b PASS: %', sqlerrm; end $$;
+reset role;
+
+-- T17: Super Admin grants publish to reporters via the matrix -> reporter can publish; super_admin rows are fixed
+select pg_temp.as_user('00000000-0000-0000-0000-00000000000a'); set role authenticated;
+insert into role_permissions(role_code, permission_code) values ('reporter','articles.publish');
+do $$ begin delete from role_permissions where role_code='super_admin' and permission_code='roles.manage'; raise exception 'T17b FAIL';
+exception when others then if sqlerrm like 'T17b FAIL%' then raise; end if; raise notice 'T17b PASS: %', sqlerrm; end $$;
+select pg_temp.as_user('00000000-0000-0000-0000-000000000001', 'aal1');
+insert into articles(id,language_code,slug,headline,body) values ('10000000-0000-0000-0000-000000000009','hi','matrix-test','Matrix driven publish','Body');
+select 'T17 PASS status='||(change_article_status('10000000-0000-0000-0000-000000000009','published')).status;
+reset role; select pg_temp.as_user('00000000-0000-0000-0000-00000000000a'); set role authenticated;
+delete from role_permissions where role_code='reporter' and permission_code='articles.publish';
+select 'T17c audit permission rows='||count(*) from audit_logs where action like 'permission.%';
+reset role;
+
+-- T18: fact checker can read all but cannot approve
+select pg_temp.as_user('00000000-0000-0000-0000-00000000000a'); set role authenticated;
+update profiles set role='fact_checker' where email='rep2@test.local';
+select pg_temp.as_user('00000000-0000-0000-0000-000000000002', 'aal1');
+select 'T18 visible drafts='||count(*) from articles where status <> 'published';
+do $$ begin perform change_article_status('10000000-0000-0000-0000-000000000002','approved'); raise exception 'T18b FAIL';
+exception when others then if sqlerrm like 'T18b FAIL%' then raise; end if; raise notice 'T18b PASS: %', sqlerrm; end $$;
 reset role;

@@ -3,28 +3,54 @@ import { cache } from "react";
 import { redirect } from "next/navigation";
 import { serverClient } from "./supabase/server";
 import { isSupabaseConfigured } from "./env";
-import { isNewsroom } from "./roles";
 
 export type Profile = {
-  id: string; email: string | null; full_name: string | null; display_name: string | null;
+  id: string; email: string | null; full_name: string | null; display_name: string | null; phone: string | null; bio: string | null;
   role: string; languages: string[]; district_ids: string[]; is_active: boolean; reporter_code: string | null;
 };
 
-export const getSession = cache(async () => {
-  if (!isSupabaseConfigured) return null;
+export type Session = Awaited<ReturnType<typeof loadSession>>;
+
+async function loadSession() {
   const db = await serverClient();
   const { data } = await db.auth.getClaims();
   const uid = data?.claims?.sub;
   if (!uid) return null;
-  const { data: profile } = await db.from("profiles")
-    .select("id,email,full_name,display_name,role,languages,district_ids,is_active,reporter_code").eq("id", uid).maybeSingle();
-  return { uid, profile: profile as Profile | null, db };
-});
+  const aal = (data.claims.aal as string | undefined) ?? "aal1";
+  const [{ data: profile }, { data: perms }] = await Promise.all([
+    db.from("profiles").select("id,email,full_name,display_name,phone,bio,role,languages,district_ids,is_active,reporter_code").eq("id", uid).maybeSingle(),
+    db.rpc("my_permissions"),
+  ]);
+  let requiresMfa = false;
+  let roleName: string = profile?.role ?? "reader";
+  if (profile) {
+    const { data: role } = await db.from("roles").select("name,requires_mfa").eq("code", profile.role).maybeSingle();
+    requiresMfa = !!role?.requires_mfa;
+    roleName = role?.name ?? profile.role;
+  }
+  const permissions = new Set(((perms ?? []) as { permission_code: string }[]).map((p) => p.permission_code));
+  return { uid, db, aal, profile: profile as Profile | null, permissions, requiresMfa, roleName };
+}
 
-/** For newsroom pages: signed in and holding a newsroom role, else redirect. */
-export async function requireNewsroom() {
+export const getSession = cache(async () => (isSupabaseConfigured ? loadSession() : null));
+
+/** Signed in at all (used by the security pages that must work before MFA). */
+export async function requireSignedIn() {
   const s = await getSession();
   if (!s) redirect("/newsroom/login");
-  if (!s.profile || !s.profile.is_active || !isNewsroom(s.profile.role)) redirect("/newsroom/login?pending=1");
+  return s;
+}
+
+/** Newsroom pages: signed in, active, MFA satisfied for privileged roles, holding newsroom access. */
+export async function requireNewsroom(permission?: string) {
+  const s = await requireSignedIn();
+  if (!s.profile || !s.profile.is_active) redirect("/newsroom/login?pending=1");
+  if (s.requiresMfa && s.aal !== "aal2") {
+    const { data } = await s.db.auth.mfa.listFactors();
+    const verified = (data?.totp ?? []).some((f) => f.status === "verified");
+    redirect(verified ? "/newsroom/security/verify" : "/newsroom/security?setup=1");
+  }
+  if (!s.permissions.has("newsroom.access")) redirect("/newsroom/login?pending=1");
+  if (permission && !s.permissions.has(permission)) redirect("/newsroom?denied=1");
   return { ...s, profile: s.profile };
 }

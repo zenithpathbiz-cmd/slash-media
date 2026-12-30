@@ -21,7 +21,9 @@ See [`docs/ROADMAP.md`](docs/ROADMAP.md) for what is built and what comes next.
 
 **Newsroom CMS** (`/newsroom`)
 - Email/password sign-in; new sign-ups get **no access** until an admin assigns a role
-- 13 roles (Super Admin → Reporter → Contributor), per-language editor scope
+- 20 roles from the spec with an editable permission matrix (/newsroom/roles), per-language editor scope
+- Two-step verification (authenticator app) required for publishing and admin roles; password reset; sign out everywhere
+- Audit log viewer (/newsroom/audit) and brand style guide (/newsroom/brand)
 - Workflow: Draft → Submitted → In review → Changes requested / Approved → Scheduled / Published → Unpublished / Archived
 - Reporters cannot publish; District Bureau Chiefs can approve but not publish; every move is logged with a note
 - Markdown editor with preview, image upload, local draft backup, SEO preview, quality checklist
@@ -29,8 +31,8 @@ See [`docs/ROADMAP.md`](docs/ROADMAP.md) for what is built and what comes next.
 - Review queue, news-tip inbox, user & role management, view analytics (by day, story, language, district, byline)
 
 **Security lives in the database** (Supabase Row Level Security + triggers), not just the UI.
-The app never uses a service-role key. 17 automated database tests cover the rules
-(`supabase/test/workflow_test.sql`).
+The app never uses a service-role key. 25 automated database tests cover the rules
+(`supabase/test/workflow_test.sql`), run in CI on every push.
 
 ## Tech stack
 

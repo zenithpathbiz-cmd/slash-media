@@ -1,5 +1,10 @@
 # SLASH roadmap: MVP vs full specification
 
+## Phase 1 — Foundation: complete
+
+See [`PHASE-1-REPORT.md`](PHASE-1-REPORT.md): 20 roles with an editable permission matrix, MFA for privileged roles,
+password reset, audit log viewer, brand design system with self-hosted fonts, CI pipeline.
+
 ## Built in this MVP
 
 | Spec section | Status |

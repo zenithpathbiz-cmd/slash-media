@@ -30,7 +30,7 @@ export async function proxy(request: NextRequest) {
       },
     });
     const { data } = await supabase.auth.getClaims();
-    const isPublic = pathname.startsWith("/newsroom/login") || pathname.startsWith("/newsroom/auth");
+    const isPublic = ["/newsroom/login", "/newsroom/auth", "/newsroom/forgot"].some((p) => pathname.startsWith(p));
     if (!data?.claims && !isPublic) {
       return NextResponse.redirect(new URL("/newsroom/login", request.url));
     }

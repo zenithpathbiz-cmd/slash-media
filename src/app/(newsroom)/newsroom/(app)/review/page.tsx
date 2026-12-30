@@ -1,12 +1,9 @@
 import Link from "next/link";
-import { redirect } from "next/navigation";
 import { PageTitle, StatusBadge } from "@/components/newsroom/Shell";
 import { requireNewsroom } from "@/lib/auth";
-import { isEditor } from "@/lib/roles";
 
 export default async function Review() {
-  const { db, profile } = await requireNewsroom();
-  if (!isEditor(profile.role)) redirect("/newsroom");
+  const { db } = await requireNewsroom("articles.review");
   const { data } = await db.from("articles").select("id,headline,status,language_code,byline,updated_at,is_breaking")
     .in("status", ["submitted", "in_review", "approved"]).order("is_breaking", { ascending: false }).order("updated_at", { ascending: true });
   const groups = ["submitted", "in_review", "approved"] as const;

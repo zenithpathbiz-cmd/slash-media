@@ -1,8 +1,8 @@
+import Link from "next/link";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { PageTitle } from "@/components/newsroom/Shell";
 import { requireNewsroom } from "@/lib/auth";
-import { ROLES, ROLE_LABELS, isAdmin } from "@/lib/roles";
 
 async function updateUser(form: FormData) {
   "use server";
@@ -19,15 +19,14 @@ async function updateUser(form: FormData) {
 
 export default async function Users({ searchParams }: { searchParams: Promise<{ error?: string; q?: string }> }) {
   const { error, q } = await searchParams;
-  const { db, profile, uid } = await requireNewsroom();
-  if (!isAdmin(profile.role)) redirect("/newsroom");
+  const { db, profile, uid } = await requireNewsroom("users.manage");
   let query = db.from("profiles").select("id,email,full_name,role,languages,is_active,reporter_code,created_at").order("created_at", { ascending: false }).limit(200);
   if (q) query = query.or(`email.ilike.%${q.replace(/[%_,()]/g, "")}%,full_name.ilike.%${q.replace(/[%_,()]/g, "")}%`);
-  const [{ data: users }, { data: langs }] = await Promise.all([query, db.from("languages").select("code").order("sort_order")]);
+  const [{ data: users }, { data: langs }, { data: roles }] = await Promise.all([query, db.from("languages").select("code").order("sort_order"), db.from("roles").select("code,name,requires_mfa").order("rank")]);
   return (
     <>
       <PageTitle>Users &amp; roles</PageTitle>
-      <p className="mb-4 text-sm text-gray-600">New sign-ups start as <strong>Reader</strong> with no newsroom access. Assign a role to let them in. Leave all languages unticked for access to every edition.</p>
+      <p className="mb-4 text-sm text-gray-600">New sign-ups start as <strong>Reader</strong> with no newsroom access. Assign a role to let them in. Leave all languages unticked for access to every edition. 🔒 roles must set up two-step verification at their next sign-in. What each role can do is set under <Link href="/newsroom/roles" className="text-red underline">Roles &amp; permissions</Link>.</p>
       {error && <p role="alert" className="mb-4 rounded bg-red/10 p-3 text-sm text-red">{error}</p>}
       <form className="mb-4"><input name="q" defaultValue={q} placeholder="Search by name or email" className="w-full max-w-sm rounded border-2 px-3 py-2" /></form>
       <div className="space-y-3">
@@ -36,7 +35,7 @@ export default async function Users({ searchParams }: { searchParams: Promise<{ 
             <input type="hidden" name="id" value={u.id} />
             <div><p className="font-bold">{u.full_name || "—"}</p><p className="text-gray-500">{u.email}</p></div>
             <select name="role" defaultValue={u.role} disabled={u.id === uid} className="rounded border-2 px-2 py-1.5">
-              {ROLES.filter((r) => r !== "super_admin" || profile.role === "super_admin" || u.role === "super_admin").map((r) => <option key={r} value={r}>{ROLE_LABELS[r]}</option>)}
+              {(roles ?? []).filter((r) => r.code !== "super_admin" || profile.role === "super_admin" || u.role === "super_admin").map((r) => <option key={r.code} value={r.code}>{r.name}{r.requires_mfa ? " 🔒" : ""}</option>)}
             </select>
             <fieldset className="flex flex-wrap gap-x-3 gap-y-1">{(langs ?? []).map((l) => (
               <label key={l.code} className="flex items-center gap-1"><input type="checkbox" name="languages" value={l.code} defaultChecked={u.languages.includes(l.code)} />{l.code}</label>

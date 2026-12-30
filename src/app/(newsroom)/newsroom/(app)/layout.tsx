@@ -3,6 +3,6 @@ import { requireNewsroom } from "@/lib/auth";
 export const dynamic = "force-dynamic";
 
 export default async function NewsroomLayout({ children }: { children: React.ReactNode }) {
-  const { profile } = await requireNewsroom();
-  return <Shell profile={profile}>{children}</Shell>;
+  const { profile, permissions, roleName } = await requireNewsroom();
+  return <Shell profile={profile} perms={permissions} roleName={roleName}>{children}</Shell>;
 }

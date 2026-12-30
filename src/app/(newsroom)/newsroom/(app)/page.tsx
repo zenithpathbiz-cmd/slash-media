@@ -4,9 +4,10 @@ import { requireNewsroom } from "@/lib/auth";
 import { isEditor } from "@/lib/roles";
 import { daysAgoDate } from "@/lib/time";
 
-export default async function Dashboard() {
-  const { db, profile, uid } = await requireNewsroom();
-  const editor = isEditor(profile.role);
+export default async function Dashboard({ searchParams }: { searchParams: Promise<{ denied?: string }> }) {
+  const { denied } = await searchParams;
+  const { db, profile, uid, permissions } = await requireNewsroom();
+  const editor = isEditor(permissions);
   const since = daysAgoDate(1);
   const [{ data: statusRows }, { data: mine }, { data: today }, { count: newTips }] = await Promise.all([
     db.from("articles").select("status"),
@@ -32,6 +33,7 @@ export default async function Dashboard() {
       <PageTitle action={<Link href="/newsroom/articles/new" className="rounded-full bg-red px-5 py-2.5 font-bold text-white hover:bg-red-dark">+ New story</Link>}>
         Namaste, {profile.display_name || profile.full_name || "colleague"}
       </PageTitle>
+      {denied && <p role="alert" className="mb-4 rounded bg-red/10 p-3 text-sm">Your role doesn&apos;t have access to that page. Ask an administrator if you need it.</p>}
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-5">
         {tiles.map(([label, n, href]) => (
           <Link key={label} href={href} className="rounded-lg border-b-4 border-red bg-white p-5 shadow-sm hover:shadow-md">

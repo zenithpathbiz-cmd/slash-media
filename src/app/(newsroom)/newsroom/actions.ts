@@ -31,3 +31,33 @@ export async function signOut() {
   revalidatePath("/newsroom", "layout");
   redirect("/newsroom/login");
 }
+
+export async function requestPasswordReset(_: FormState, form: FormData): Promise<FormState> {
+  const db = await serverClient();
+  await db.auth.resetPasswordForEmail(String(form.get("email") ?? "").trim(), {
+    redirectTo: `${SITE_URL}/newsroom/auth/callback?next=/newsroom/reset`,
+  });
+  // Same answer whether or not the account exists (no account enumeration)
+  return { ok: "If an account exists for that email, a reset link is on its way. Check your inbox and spam folder." };
+}
+
+export async function signOutEverywhere() {
+  const db = await serverClient();
+  await db.auth.signOut({ scope: "global" });
+  revalidatePath("/newsroom", "layout");
+  redirect("/newsroom/login?signedout=all");
+}
+
+export async function updateMyProfile(_: FormState, form: FormData): Promise<FormState> {
+  const db = await serverClient();
+  const { data } = await db.auth.getClaims();
+  if (!data?.claims?.sub) return { error: "Please sign in again." };
+  const clean = (k: string, max: number) => String(form.get(k) ?? "").trim().slice(0, max) || null;
+  const { error } = await db.from("profiles").update({
+    full_name: clean("full_name", 120), display_name: clean("display_name", 120),
+    phone: clean("phone", 20), bio: clean("bio", 1000),
+  }).eq("id", data.claims.sub);
+  if (error) return { error: error.message };
+  revalidatePath("/newsroom", "layout");
+  return { ok: "Profile saved." };
+}

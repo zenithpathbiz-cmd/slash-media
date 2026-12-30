@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { notFound } from "next/navigation";
 import "../../globals.css";
+import { fontVariables } from "@/lib/fonts";
 import { Header } from "@/components/site/Header";
 import { Footer } from "@/components/site/Footer";
 import { BottomNav } from "@/components/site/BottomNav";
@@ -42,7 +43,7 @@ export default async function SiteLayout({ children, params }: { children: React
     url: SITE_URL, logo: `${SITE_URL}/slash-logo.png`, slogan: "Many Languages. One Voice.",
   };
   return (
-    <html lang={current.hreflang} dir={current.dir}>
+    <html lang={current.hreflang} dir={current.dir} className={fontVariables}>
       <body className="min-h-screen antialiased">
         <a href="#main" className="sr-only focus:not-sr-only focus:absolute focus:z-50 focus:bg-red focus:p-3 focus:text-white">Skip to content</a>
         <Header lang={lang} langs={langs} cats={cats} />
