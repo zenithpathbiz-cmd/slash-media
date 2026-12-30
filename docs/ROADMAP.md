@@ -19,6 +19,11 @@ See [`PHASE-3-REPORT.md`](PHASE-3-REPORT.md).
 See [`PHASE-4-REPORT.md`](PHASE-4-REPORT.md): applications, document verification, digital ID cards with QR verification,
 reporter dashboard, offline field filing with interview recording, payments, tip assignment.
 
+## Phase 5 — Commercial operations: complete
+
+See [`PHASE-5-REPORT.md`](PHASE-5-REPORT.md): CRM pipeline and clients, ad manager with targeting and serving, advertiser self-service portal,
+quotations / proforma / GST invoices, payments and receipts, expenses and finance dashboard.
+
 ## Built in this MVP
 
 | Spec section | Status |

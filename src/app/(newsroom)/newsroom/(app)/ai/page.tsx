@@ -6,7 +6,7 @@ import { AGENTS, TASKS, tasksFor } from "@/lib/ai/catalog";
 import { isAiConfigured, MODELS } from "@/lib/ai/models";
 import { nowMs } from "@/lib/time";
 import { DEFAULT_LANGUAGES } from "@/lib/i18n";
-import { isBotConfigured, loadConfig } from "@/lib/ai/outsource";
+import { isBotConfigured, isOutsourceRunning, loadConfig } from "@/lib/ai/outsource";
 import { OutsourceRunButton } from "@/components/newsroom/OutsourceRunButton";
 import { saveOutsourceConfig } from "./outsource-actions";
 
@@ -15,7 +15,7 @@ export const maxDuration = 300;
 
 const ist = (d: string) => new Date(d).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" });
 
-type OutsourceRun = { id: string; created_at: string; output: { stories?: { title: string; status: string; reason: string; articleId?: string }[] } | null };
+type OutsourceRun = { id: string; created_at: string; status: string; output: { message?: string | null; stories?: { title: string; status: string; reason: string; articleId?: string }[] } | null };
 
 export default async function AiDesk({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
   const sp = await searchParams;
@@ -31,7 +31,7 @@ export default async function AiDesk({ searchParams }: { searchParams: Promise<R
   ]);
   const desk = manage || permissions.has("ai.outsource");
   const [cfg, { data: deskRuns }] = desk
-    ? await Promise.all([loadConfig(db), db.from("ai_runs").select("id,created_at,output").eq("agent", "outsource").order("created_at", { ascending: false }).limit(8)])
+    ? await Promise.all([loadConfig(db), db.from("ai_runs").select("id,created_at,status,output").eq("agent", "outsource").order("created_at", { ascending: false }).limit(8)])
     : [null, { data: null }];
   const canSettings = permissions.has("settings.manage");
   const languages = (langs ?? []).map((l) => ({ value: l.code, label: `${l.native_name} · ${l.name}` }));
@@ -90,6 +90,7 @@ export default async function AiDesk({ searchParams }: { searchParams: Promise<R
             <li>{isAiConfigured ? "✅" : "❌"} AI Gateway</li>
             <li>{isBotConfigured ? "✅" : "❌"} Bot account (AI_DESK_EMAIL / AI_DESK_PASSWORD)</li>
             <li>{process.env.CRON_SECRET ? "✅" : "❌"} Schedule secret (CRON_SECRET)</li>
+            {isOutsourceRunning() && <li className="font-bold text-red">● A desk run is in progress</li>}
           </ul>
           {sp.outsource_saved && <p role="status" className="mt-3 rounded bg-green-50 p-2 text-sm text-green-800">Settings saved.</p>}
           {sp.outsource_error && <p role="alert" className="mt-3 rounded bg-red/10 p-2 text-sm text-red">{sp.outsource_error}</p>}
@@ -112,7 +113,8 @@ export default async function AiDesk({ searchParams }: { searchParams: Promise<R
                   {((deskRuns ?? []) as OutsourceRun[]).map((r) => (
                     <li key={r.id} className="border-s-2 border-gray-200 ps-3">
                       <span className="text-xs text-gray-500">{ist(r.created_at)}</span>
-                      {(r.output?.stories ?? []).length === 0 && <span className="block text-gray-500">No story this run</span>}
+                      {r.output?.message && <span className={`block ${r.status === "error" ? "text-red" : "text-gray-500"}`}>{r.output.message}</span>}
+                      {(r.output?.stories ?? []).length === 0 && !r.output?.message && <span className="block text-gray-500">No story this run</span>}
                       {(r.output?.stories ?? []).map((st, i) => (
                         <span key={i} className="block"><b className="uppercase text-xs">{st.status}</b> · {st.articleId ? <Link href={`/newsroom/articles/${st.articleId}`} className="underline">{st.title}</Link> : st.title}</span>
                       ))}

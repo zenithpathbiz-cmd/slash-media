@@ -24,7 +24,7 @@ export async function proxy(request: NextRequest) {
   }
 
   // Keep Supabase auth cookies fresh for the newsroom
-  if (pathname.startsWith("/newsroom")) {
+  if (pathname.startsWith("/newsroom") || pathname.startsWith("/advertiser")) {
     const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
     const key = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ?? process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
     if (!url || !key) return NextResponse.next();
@@ -40,9 +40,9 @@ export async function proxy(request: NextRequest) {
       },
     });
     const { data } = await supabase.auth.getClaims();
-    const isPublic = ["/newsroom/login", "/newsroom/auth", "/newsroom/forgot"].some((p) => pathname.startsWith(p));
+    const isPublic = ["/newsroom/login", "/newsroom/auth", "/newsroom/forgot", "/advertiser/login"].some((p) => pathname.startsWith(p));
     if (!data?.claims && !isPublic) {
-      return NextResponse.redirect(new URL("/newsroom/login", request.url));
+      return NextResponse.redirect(new URL(pathname.startsWith("/advertiser") ? "/advertiser/login" : "/newsroom/login", request.url));
     }
     return response;
   }

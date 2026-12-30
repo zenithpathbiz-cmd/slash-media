@@ -183,7 +183,19 @@ const independent = (sources: { domain: string }[]) => {
 // ---------------------------------------------------------------------------------------------
 // The run
 // ---------------------------------------------------------------------------------------------
-export async function runOutsource(opts: { budgetMs?: number; force?: boolean } = {}): Promise<OutsourceSummary> {
+// One run at a time per server process (Hostinger runs one Node process; the schedule may overlap a manual run).
+let running: Promise<OutsourceSummary> | null = null;
+export const isOutsourceRunning = () => running !== null;
+
+/** Start a run unless one is already going. Resolves when the run ends. */
+export function startOutsource(opts: { budgetMs?: number; force?: boolean } = {}) {
+  if (running) return { started: false as const, run: running };
+  running = runOutsource(opts).catch((e) => ({ ok: false, message: e instanceof Error ? e.message : String(e), feeds: [], newItems: 0, stories: [], tokens: 0, seconds: 0 }))
+    .finally(() => { running = null; });
+  return { started: true as const, run: running };
+}
+
+async function runOutsource(opts: { budgetMs?: number; force?: boolean } = {}): Promise<OutsourceSummary> {
   const started = Date.now();
   const budget = opts.budgetMs ?? 230_000;
   const summary: OutsourceSummary = { ok: false, feeds: [], newItems: 0, stories: [], tokens: 0, seconds: 0 };
@@ -193,9 +205,20 @@ export async function runOutsource(opts: { budgetMs?: number; force?: boolean } 
   const bot = await botClient();
   if ("error" in bot) return done(bot.error, false);
   const { db, uid } = bot;
+  const finish = async (message?: string, ok = true) => {
+    const r = done(message, ok);
+    await db.from("ai_runs").insert({
+      user_id: uid, agent: "outsource", task: "outsource_run", model: modelFor("smart").model, status: ok ? "ok" : "error",
+      error: ok ? null : (message ?? "").slice(0, 1000),
+      input_preview: `${summary.newItems} new items · ${summary.stories.length} stories${message ? ` · ${message}` : ""}`.slice(0, 500), input: { mode: summary.mode },
+      output: { message: message ?? null, stories: summary.stories, feeds: summary.feeds }, output_tokens: summary.tokens, duration_ms: Date.now() - started,
+    });
+    await db.auth.signOut();
+    return r;
+  };
   const cfg = await loadConfig(db);
   summary.mode = cfg.mode;
-  if (cfg.mode === "off" && !opts.force) return done("The News Outsource Agent is switched off.");
+  if (cfg.mode === "off" && !opts.force) return finish("The News Outsource Agent is switched off.");
 
   // 1. Collect
   const feedUrls = [...new Set([...cfg.feeds, ...cfg.topics.flatMap((t) => [googleFeed(t, "hi"), googleFeed(t, "en")])])].slice(0, 30);
@@ -204,7 +227,7 @@ export async function runOutsource(opts: { budgetMs?: number; force?: boolean } 
   const byUrl = new Map<string, Item>();
   lists.flat().forEach((i) => { if (!byUrl.has(i.url)) byUrl.set(i.url, i); });
   const items = [...byUrl.values()].slice(0, 400);
-  if (!items.length) return done("No feed returned any item.", false);
+  if (!items.length) return finish("No feed returned any item.", false);
 
   // 2. What have we seen before?
   const seen = new Map<string, string>();
@@ -220,7 +243,7 @@ export async function runOutsource(opts: { budgetMs?: number; force?: boolean } 
       language: i.language || null, published_at: i.published,
     })), { onConflict: "url", ignoreDuplicates: true });
   }
-  if (!fresh.length) return done("Nothing new in the feeds.");
+  if (!fresh.length) return finish("Nothing new in the feeds.");
 
   // 3. Pick events (candidates: everything not already used; corroboration from all of them)
   const usable = items.filter((i) => !["picked", "published", "review", "rejected"].includes(seen.get(i.url) ?? ""));
@@ -242,7 +265,7 @@ ${(ours ?? []).map((o) => `- [${o.language_code}] ${o.headline}`).join("\n") || 
   const events = pick.out.events
     .filter((e) => !e.already_covered && e.newsworthiness >= 6 && e.item_ids.some((id) => candidates[id] && fresh.includes(candidates[id])))
     .slice(0, Math.max(1, Math.min(cfg.stories_per_run, 6)));
-  if (!events.length) return done("No new event was important enough.");
+  if (!events.length) return finish("No new event was important enough.");
 
   const { data: cats } = await db.from("categories").select("id,slug");
   const langs = [cfg.primary_language, ...cfg.languages.filter((l) => l !== cfg.primary_language)].filter((l) => DEFAULT_LANGUAGES.some((d) => d.code === l));
@@ -375,12 +398,5 @@ ${w.body}`, 2500);
     }
   }
 
-  const result = done();
-  await db.from("ai_runs").insert({
-    user_id: uid, agent: "outsource", task: "outsource_run", model: modelFor("smart").model,
-    input_preview: `${summary.newItems} new items · ${summary.stories.length} stories`, input: { mode: cfg.mode },
-    output: { stories: summary.stories, feeds: summary.feeds }, output_tokens: summary.tokens, duration_ms: Date.now() - started,
-  });
-  await db.auth.signOut();
-  return result;
+  return finish();
 }

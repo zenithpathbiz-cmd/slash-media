@@ -19,7 +19,8 @@ Open **Newsroom → AI Desk** (`/newsroom/ai`) or a story → **🤖 AI agents f
 2. **AI connection**: the code calls models through **Vercel AI Gateway**.
    - On Vercel: Project → **AI Gateway** → enable it and add credits / a payment method. No API key is needed; the
      deployment's OIDC token is used automatically.
-   - Local or another host: create a key in Vercel → AI Gateway → API keys and set `AI_GATEWAY_API_KEY`.
+   - **Hostinger (current host) / local / any other host**: create a key in Vercel → AI Gateway → API keys and set
+     `AI_GATEWAY_API_KEY` in Hostinger → Website → Node.js → Environment variables.
 3. **Redeploy**. The AI Desk shows a yellow notice while AI is not connected.
 
 ## Models and cost
@@ -108,10 +109,12 @@ sponsored content · **cannot publish at all unless the mode is "auto"** · cann
 1. Run migration `supabase/migrations/20261231000200_ai_outsource.sql` (after `…000100_ai_agents.sql`).
 2. **Bot account**: create a new user in Supabase → Authentication → Add user (e.g. `aidesk@your-domain`, strong
    password, auto-confirm). In Newsroom → Users give it the role **AI News Desk (bot)**. Never use it as a person.
-3. Vercel → Settings → Environment Variables: `AI_DESK_EMAIL`, `AI_DESK_PASSWORD`, `CRON_SECRET` (random, 32+ chars). Redeploy.
-4. **Schedule**: `vercel.json` runs it once a day (the Vercel Hobby limit). For every 30 minutes, the GitHub Action
-   `.github/workflows/news-desk.yml` is included: add repository secrets `SITE_URL` and `CRON_SECRET`
-   (GitHub → Settings → Secrets and variables → Actions). On Vercel Pro you can change the cron in `vercel.json` instead.
+3. Hosting environment variables (Hostinger: Website → Node.js → Environment variables; Vercel: Settings →
+   Environment Variables): `AI_DESK_EMAIL`, `AI_DESK_PASSWORD`, `CRON_SECRET` (random, 32+ chars), `AI_GATEWAY_API_KEY`. Rebuild.
+4. **Schedule**: the GitHub Action `.github/workflows/news-desk.yml` starts a run every 30 minutes: add repository
+   secrets `SITE_URL` (`https://newsslash.in`) and `CRON_SECRET` (GitHub → Settings → Secrets and variables → Actions).
+   The site answers at once and the run continues on the server (Cloudflare closes requests after 100 s).
+   `vercel.json` also has a daily Vercel Cron for a Vercel deployment.
 5. Newsroom → **AI Desk → News Outsource Agent**: check the feed list, languages and limits. Start with
    **"Write drafts, editors publish"** for a week, read what it writes, then switch to **Auto-publish**.
    *Run the desk now* runs it on demand.

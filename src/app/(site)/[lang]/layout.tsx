@@ -5,6 +5,7 @@ import { fontVariables } from "@/lib/fonts";
 import { Header } from "@/components/site/Header";
 import { Footer } from "@/components/site/Footer";
 import { BottomNav } from "@/components/site/BottomNav";
+import { AdSlot } from "@/components/site/AdSlot";
 import { getCategories, getLanguages } from "@/lib/data";
 import { SITE_URL } from "@/lib/env";
 import { DEFAULT_LANGUAGES, t } from "@/lib/i18n";
@@ -47,7 +48,9 @@ export default async function SiteLayout({ children, params }: { children: React
       <body className="min-h-screen antialiased">
         <a href="#main" className="sr-only focus:not-sr-only focus:absolute focus:z-50 focus:bg-red focus:p-3 focus:text-white">Skip to content</a>
         <Header lang={lang} langs={langs} cats={cats} />
+        <div className="mx-auto max-w-7xl px-4"><AdSlot slot="leaderboard" lang={lang} className="!my-3" /></div>
         <main id="main" className="mx-auto max-w-7xl px-4 py-6">{children}</main>
+        <AdSlot slot="mobile_sticky" lang={lang} />
         <Footer lang={lang} langs={langs} />
         <BottomNav lang={lang} />
         <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(org) }} />

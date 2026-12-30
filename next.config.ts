@@ -11,6 +11,8 @@ const securityHeaders = [
 const nextConfig: NextConfig = {
   // Classic ISR caching model (route-level `revalidate`) — simpler for a news site.
   cacheComponents: false,
+  // Run Tailwind/PostCSS loaders in worker threads (shared hosts such as Hostinger block loopback TCP between build processes).
+  experimental: { turbopackPluginRuntimeStrategy: "workerThreads" },
   turbopack: {
     rules: { "*.css": { loaders: ["@tailwindcss/turbopack"], as: "*.css" } },
   },

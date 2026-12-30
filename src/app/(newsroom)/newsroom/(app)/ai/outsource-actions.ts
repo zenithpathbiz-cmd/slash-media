@@ -3,7 +3,8 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { requireNewsroom } from "@/lib/auth";
 import { DEFAULT_LANGUAGES } from "@/lib/i18n";
-import { DEFAULT_CONFIG, loadConfig, runOutsource, type OutsourceConfig, type OutsourceSummary } from "@/lib/ai/outsource";
+import { after } from "next/server";
+import { DEFAULT_CONFIG, loadConfig, startOutsource, type OutsourceConfig } from "@/lib/ai/outsource";
 
 const LANGS = DEFAULT_LANGUAGES.map((l) => l.code);
 const lines = (v: FormDataEntryValue | null, max: number, len: number) =>
@@ -37,13 +38,13 @@ export async function saveOutsourceConfig(form: FormData) {
   redirect(`/newsroom/ai?${error ? `outsource_error=${encodeURIComponent(error.message)}` : "outsource_saved=1"}#outsource`);
 }
 
-/** Run the agent now (same pipeline as the schedule). Uses the bot account, not the caller's. */
-export async function runOutsourceNow(): Promise<OutsourceSummary> {
+/** Start a desk run now (same pipeline as the schedule, as the bot account). It continues in the background. */
+export async function runOutsourceNow(): Promise<{ ok: boolean; message: string }> {
   const { permissions } = await requireNewsroom("ai.manage");
-  if (!permissions.has("ai.outsource")) {
-    return { ok: false, message: "Your role needs “Run the News Outsource Agent”.", feeds: [], newItems: 0, stories: [], tokens: 0, seconds: 0 };
-  }
-  const result = await runOutsource({ budgetMs: 250_000, force: true });
-  revalidatePath("/newsroom/ai");
-  return result;
+  if (!permissions.has("ai.outsource")) return { ok: false, message: "Your role needs “Run the News Outsource Agent”." };
+  const { started, run } = startOutsource({ budgetMs: 270_000, force: true });
+  after(() => run);
+  return started
+    ? { ok: true, message: "The desk has started. It takes 2–4 minutes; refresh this page to see the result under Recent desk runs." }
+    : { ok: true, message: "A desk run is already in progress. Refresh in a few minutes." };
 }
