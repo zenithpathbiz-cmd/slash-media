@@ -7,3 +7,5 @@ export function daysAgoDate(n: number): string {
 export function todayIST(): string {
   return new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10);
 }
+
+export const nowMs = () => Date.now();

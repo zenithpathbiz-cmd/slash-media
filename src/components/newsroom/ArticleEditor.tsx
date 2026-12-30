@@ -1,7 +1,8 @@
 "use client";
 import { useActionState, useEffect, useRef, useState } from "react";
-import ReactMarkdown from "react-markdown";
 import { saveArticle } from "@/app/(newsroom)/newsroom/(app)/articles/actions";
+import { createPoll, findSimilar, listMedia, suggestLinks } from "@/app/(newsroom)/newsroom/(app)/articles/tools";
+import { StoryBody } from "@/components/site/StoryBody";
 import { browserClient } from "@/lib/supabase/browser";
 import { slugify } from "@/lib/slug";
 import { ARTICLE_TYPES } from "@/lib/roles";
@@ -15,7 +16,16 @@ export type EditorArticle = {
   is_breaking: boolean; is_featured: boolean; is_editors_pick?: boolean; video_url?: string | null;
   gallery?: { url: string; caption?: string; credit?: string }[];
   fact_check?: { claim?: string; claimant?: string; verdict: string; explanation?: string } | null;
+  priority?: string; embargo_until?: string | null;
 };
+type Media = { id: string; url: string; title: string | null; caption: string | null; credit: string | null; alt: string | null };
+
+async function sha256(file: File) {
+  const buf = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
+  return Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+const TOOLS = ["Table", "Quote", "Image", "YouTube", "Audio", "Social post", "Timeline", "Poll", "Related story", "Source", "Ad slot"] as const;
+const toLocal = (iso?: string | null) => iso ? new Date(new Date(iso).getTime() + 5.5 * 3600_000).toISOString().slice(0, 16) : "";
 type Place = { value: string; label: string; districtId: string | null };
 
 export function ArticleEditor({ article, languages, categories, districts, places = [], canFeature, readOnly, uid }: {
@@ -26,6 +36,41 @@ export function ArticleEditor({ article, languages, categories, districts, place
   const [place, setPlace] = useState(initialPlace?.value ?? "");
   const [articleType, setArticleType] = useState(article.article_type);
   const [gallery, setGallery] = useState(article.gallery ?? []);
+  const bodyRef = useRef<HTMLTextAreaElement>(null);
+  const [similar, setSimilar] = useState<{ id: string; headline: string; status: string }[]>([]);
+  const [links, setLinks] = useState<{ id: string; slug: string; headline: string; path: string }[] | null>(null);
+  const [picker, setPicker] = useState<null | "cover" | "body">(null);
+  const [media, setMedia] = useState<Media[]>([]);
+  const [width, setWidth] = useState<"desktop" | "mobile">("desktop");
+  const insert = (text: string) => {
+    const el = bodyRef.current;
+    const at = el ? el.selectionStart : body.length;
+    const block = `\n\n${text}\n\n`;
+    setBody((b) => b.slice(0, at) + block + b.slice(at));
+    setDirty(true);
+    setPreview(false);
+  };
+  async function openPicker(target: "cover" | "body") { setPicker(target); setMedia(await listMedia("")); }
+  async function runTool(tool: (typeof TOOLS)[number]) {
+    switch (tool) {
+      case "Table": return insert("| Column | Column |\n|---|---|\n| Value | Value |");
+      case "Quote": { const q = prompt("Quote text"); if (q) insert(`{{quote ${q} | ${prompt("Who said it?") ?? ""}}}`); return; }
+      case "Image": return openPicker("body");
+      case "YouTube": { const u = prompt("YouTube link (https://…)"); if (u) insert(`{{youtube ${u}}}`); return; }
+      case "Audio": { const u = prompt("Audio file link (https://….mp3)"); if (u) insert(`{{audio ${u}}}`); return; }
+      case "Social post": { const u = prompt("Link to the X / Instagram / Facebook post"); if (u) insert(`{{embed ${u}}}`); return; }
+      case "Timeline": return insert("{{timeline}}\n2026-01-01 | First event\n2026-02-01 | Next event\n{{/timeline}}");
+      case "Poll": {
+        const q = prompt("Poll question"); if (!q) return;
+        const r = await createPoll(q, (prompt("Options, separated by commas (2–6)") ?? "").split(","));
+        if ("id" in r) insert(`{{poll ${r.id}}}`); else alert(r.error);
+        return;
+      }
+      case "Related story": return setLinks(await suggestLinks(headline, article.language_code));
+      case "Source": { const n = prompt("Source / document name"); if (n) insert(`{{source ${n} | ${prompt("Link (optional, https://…)") ?? ""}}}`); return; }
+      case "Ad slot": return insert("{{ad}}");
+    }
+  }
   const draftKey = `slash_draft_${article.id ?? "new"}`;
   const [dirty, setDirty] = useState(false);
   const [state, action, pending] = useActionState(async (prev: Awaited<ReturnType<typeof saveArticle>>, fd: FormData) => {
@@ -72,12 +117,18 @@ export function ArticleEditor({ article, languages, categories, districts, place
 
   async function upload(file: File) {
     setUploading(true); setUploadError(null);
-    const path = `${uid}/${Date.now()}-${file.name.replace(/[^\w.-]+/g, "_")}`;
     const db = browserClient();
+    const hash = await sha256(file);
+    // Reuse an identical file already in the media library
+    const { data: dupe } = await db.from("media_assets").select("url").eq("sha256", hash).limit(1).maybeSingle();
+    if (dupe) { setUploading(false); return dupe.url as string; }
+    const path = `${uid}/${Date.now()}-${file.name.replace(/[^\w.-]+/g, "_")}`;
     const { error } = await db.storage.from("media").upload(path, file, { cacheControl: "31536000", upsert: false });
+    if (error) { setUploading(false); setUploadError(error.message); return null; }
+    const url = db.storage.from("media").getPublicUrl(path).data.publicUrl;
+    await db.from("media_assets").insert({ storage_path: path, url, kind: "image", mime: file.type, size_bytes: file.size, sha256: hash, title: file.name.slice(0, 200), uploaded_by: uid });
     setUploading(false);
-    if (error) { setUploadError(error.message); return null; }
-    return db.storage.from("media").getPublicUrl(path).data.publicUrl;
+    return url;
   }
 
   const words = body.trim() ? body.trim().split(/\s+/).length : 0;
@@ -98,10 +149,16 @@ export function ArticleEditor({ article, languages, categories, districts, place
       {article.translation_group && !article.id && <input type="hidden" name="translation_group" value={article.translation_group} />}
       <fieldset disabled={readOnly} className="min-w-0 space-y-4 rounded-lg bg-white p-5 shadow-sm" dir={isRtl ? "rtl" : "ltr"}>
         <label className="block text-sm font-bold">Headline
-          <textarea name="headline" required rows={2} value={headline} onChange={(e) => { setHeadline(e.target.value); if (!slugTouched) setSlug(slugify(e.target.value)); }}
+          <textarea name="headline" required rows={2} value={headline} onBlur={async () => setSimilar(headline.length >= 8 ? await findSimilar(headline, article.id) : [])} onChange={(e) => { setHeadline(e.target.value); if (!slugTouched) setSlug(slugify(e.target.value)); }}
             className={`${f} text-2xl font-extrabold`} />
           <span className="text-xs font-normal text-gray-500">{headline.length}/300</span>
         </label>
+        {similar.length > 0 && (
+          <div role="status" className="rounded border-2 border-amber-400 bg-amber-50 p-3 text-sm">
+            <p className="font-bold">Possible duplicate: similar stories from the last 30 days</p>
+            <ul className="mt-1 list-disc ps-5">{similar.map((x) => <li key={x.id}><a href={`/newsroom/articles/${x.id}`} target="_blank" className="underline">{x.headline}</a> <span className="text-xs text-gray-500">({x.status})</span></li>)}</ul>
+          </div>
+        )}
         <label className="block text-sm font-bold">Subheadline<input name="subheadline" defaultValue={article.subheadline ?? ""} className={f} /></label>
         <label className="block text-sm font-bold">Summary (shown on cards and at top of story)
           <textarea name="summary" rows={2} value={summary} onChange={(e) => setSummary(e.target.value)} maxLength={1000} className={f} />
@@ -114,9 +171,42 @@ export function ArticleEditor({ article, languages, categories, districts, place
               <button type="button" onClick={() => setPreview(true)} className={`rounded px-2 py-1 ${preview ? "bg-ink text-white" : "bg-gray-100"}`}>Preview</button>
             </div>
           </div>
-          <textarea name="body" value={body} onChange={(e) => setBody(e.target.value)} rows={22} hidden={preview}
-            className={`${f} font-mono text-[15px] leading-relaxed`} />
-          {preview && <div className="prose-news mt-1 min-h-96 rounded border-2 border-gray-200 p-4"><ReactMarkdown>{body}</ReactMarkdown></div>}
+          {!preview && !readOnly && (
+            <div className="mt-1 flex flex-wrap gap-1 rounded-t border-2 border-b-0 border-gray-200 bg-gray-50 p-1 text-xs font-semibold" role="toolbar" aria-label="Insert block">
+              {TOOLS.map((label) => <button key={label} type="button" onClick={() => runTool(label)} className="rounded bg-white px-2 py-1 shadow-sm hover:text-red">+ {label}</button>)}
+            </div>
+          )}
+          <textarea ref={bodyRef} name="body" value={body} onChange={(e) => setBody(e.target.value)} rows={22} hidden={preview}
+            className={`${f} mt-0 font-mono text-[15px] leading-relaxed`} />
+          {preview && (
+            <div className="mt-1 rounded border-2 border-gray-200 bg-gray-100 p-3">
+              <div className="mb-2 flex gap-1 text-xs font-bold">
+                {(["desktop", "mobile"] as const).map((w) => <button key={w} type="button" onClick={() => setWidth(w)} className={`rounded px-2 py-1 ${width === w ? "bg-ink text-white" : "bg-white"}`}>{w === "desktop" ? "🖥 Desktop" : "📱 Mobile"}</button>)}
+              </div>
+              <div className={`mx-auto bg-white p-4 ${width === "mobile" ? "max-w-[390px]" : "max-w-3xl"}`} dir={isRtl ? "rtl" : "ltr"}>
+                <h1 className="mb-3 font-[family-name:var(--font-display)] text-3xl font-extrabold">{headline}</h1>
+                {cover && (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img src={cover} alt="" className="mb-4 w-full rounded" />
+                )}
+                {summary && <p className="mb-4 border-s-4 border-red ps-3 font-semibold">{summary}</p>}
+                <StoryBody body={body} />
+              </div>
+            </div>
+          )}
+          {links && (
+            <div className="mt-2 rounded border-2 border-ink bg-white p-3 text-sm">
+              <div className="mb-2 flex items-center justify-between"><p className="font-bold">Link to a published story</p><button type="button" onClick={() => setLinks(null)} aria-label="Close">✕</button></div>
+              <form className="mb-2 flex gap-1" onSubmit={async (e) => { e.preventDefault(); const q = new FormData(e.currentTarget).get("q"); setLinks(await suggestLinks(String(q ?? ""), article.language_code)); }}>
+                <input name="q" defaultValue={headline} className={`${f} mt-0 py-1`} /><button className="rounded bg-ink px-3 text-white">Search</button>
+              </form>
+              <ul className="space-y-1">{links.map((l) => (
+                <li key={l.id} className="flex items-center justify-between gap-2"><span className="truncate">{l.headline}</span>
+                  <span className="flex shrink-0 gap-2"><button type="button" className="text-red underline" onClick={() => { insert(`{{related ${l.slug}}}`); setLinks(null); }}>Insert card</button>
+                  <button type="button" className="underline" onClick={() => { insert(`[${l.headline}](${l.path})`); setLinks(null); }}>Insert link</button></span></li>
+              ))}{!links.length && <li className="text-gray-500">No published stories match.</li>}</ul>
+            </div>
+          )}
           <div className="mt-1 flex justify-between text-xs text-gray-500">
             <span>{words} words · ~{Math.max(1, Math.round(words / 200))} min read</span>
             {!readOnly && (
@@ -153,6 +243,14 @@ export function ArticleEditor({ article, languages, categories, districts, place
           <label className="block font-bold">Story type
             <select name="article_type" value={articleType} onChange={(e) => setArticleType(e.target.value)} className={f}>{ARTICLE_TYPES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
           </label>
+          <div className="grid grid-cols-2 gap-2">
+            <label className="block font-bold">Priority
+              <select name="priority" defaultValue={article.priority ?? "normal"} className={f}><option value="normal">Normal</option><option value="high">High</option><option value="urgent">⚡ Urgent</option></select>
+            </label>
+            <label className="block font-bold">Embargo until
+              <input type="datetime-local" name="embargo_until" defaultValue={toLocal(article.embargo_until)} className={f} />
+            </label>
+          </div>
           <label className="block font-bold">Category
             <select name="category_id" defaultValue={article.category_id ?? ""} className={f}><option value="">—</option>{categories.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}</select>
           </label>
@@ -183,6 +281,7 @@ export function ArticleEditor({ article, languages, categories, districts, place
             const file = e.target.files?.[0]; if (!file) return;
             const url = await upload(file); if (url) { setCover(url); setDirty(true); }
           }} />}
+          {!readOnly && <button type="button" onClick={() => openPicker("cover")} className="block text-xs font-bold text-red underline">Choose from media library</button>}
           {uploading && <p className="text-xs">Uploading…</p>}
           {uploadError && <p className="text-xs text-red">{uploadError}</p>}
           {cover && !readOnly && <button type="button" onClick={() => setCover("")} className="text-xs text-red underline">Remove</button>}
@@ -249,6 +348,31 @@ export function ArticleEditor({ article, languages, categories, districts, place
           <ul className="space-y-1">{checks.map(([ok, label]) => <li key={label} className={ok ? "text-green-700" : "text-gray-500"}>{ok ? "✓" : "○"} {label}</li>)}</ul>
         </div>
       </div>
+      {picker && (
+        <div role="dialog" aria-modal="true" aria-label="Media library" className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" onClick={() => setPicker(null)}>
+          <div className="max-h-[85vh] w-full max-w-4xl overflow-auto rounded-lg bg-white p-4" onClick={(e) => e.stopPropagation()}>
+            <div className="mb-3 flex items-center gap-2">
+              <p className="flex-1 font-black uppercase">Media library</p>
+              <input placeholder="Search title, caption, credit" onChange={async (e) => setMedia(await listMedia(e.target.value))} className={`${f} mt-0 max-w-xs py-1`} />
+              <button type="button" onClick={() => setPicker(null)} aria-label="Close" className="px-2 text-xl">✕</button>
+            </div>
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+              {media.map((m) => (
+                <button key={m.id} type="button" className="text-start text-xs hover:opacity-80" onClick={() => {
+                  if (picker === "cover") { setCover(m.url); setDirty(true); }
+                  else insert(`{{image ${m.url} | ${m.caption ?? ""} | ${m.credit ?? ""}}}`);
+                  setPicker(null);
+                }}>
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={m.url} alt={m.alt ?? ""} className="aspect-video w-full rounded object-cover" />
+                  <span className="mt-1 block truncate">{m.caption || m.title}</span>
+                </button>
+              ))}
+              {!media.length && <p className="col-span-4 text-sm text-gray-500">No images yet. Upload one with the cover or gallery button; it will be saved here.</p>}
+            </div>
+          </div>
+        </div>
+      )}
     </form>
   );
 }

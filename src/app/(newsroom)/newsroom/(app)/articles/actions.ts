@@ -51,7 +51,13 @@ export async function saveArticle(_: SaveState, form: FormData): Promise<SaveSta
     claimant: String(form.get("fc_claimant") ?? "").trim().slice(0, 200) || undefined,
     explanation: String(form.get("fc_explanation") ?? "").trim().slice(0, 1000) || undefined,
   } : null;
-  const row = { ...v, fact_check, slug: slugify(v.slug || v.headline) };
+  const pr = String(form.get("priority") ?? "normal");
+  const emb = String(form.get("embargo_until") ?? "");
+  const row = {
+    ...v, fact_check, slug: slugify(v.slug || v.headline),
+    priority: ["normal", "high", "urgent"].includes(pr) ? pr : "normal",
+    embargo_until: emb ? new Date(`${emb}:00+05:30`).toISOString() : null,
+  };
 
   if (id) {
     const { data, error } = await db.from("articles").update(row).eq("id", id).select("id,status,language_code,slug").maybeSingle();

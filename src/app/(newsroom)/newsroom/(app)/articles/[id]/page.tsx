@@ -6,6 +6,7 @@ import { requireNewsroom } from "@/lib/auth";
 import { availableActions, canPublish, isEditor, type Status } from "@/lib/roles";
 import { editorOptions } from "../editor-data";
 import { addCorrection, changeStatus, createTranslation, deleteDraft, restoreVersion } from "../actions";
+import { addComment, addSource, removeSource, resolveComment, retractArticle } from "../tools";
 
 type P = { params: Promise<{ id: string }>; searchParams: Promise<Record<string, string | undefined>> };
 const ist = (d: string) => new Date(d).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" });
@@ -16,12 +17,14 @@ export default async function EditArticle({ params, searchParams }: P) {
   const { db, profile, uid, permissions } = await requireNewsroom();
   const { data: a } = await db.from("articles").select("*").eq("id", id).maybeSingle();
   if (!a) notFound();
-  const [opts, { data: reviews }, { data: versions }, { data: siblings }, { data: stats }] = await Promise.all([
+  const [opts, { data: reviews }, { data: versions }, { data: siblings }, { data: stats }, { data: comments }, { data: sources }] = await Promise.all([
     editorOptions(db, profile),
     db.from("editorial_reviews").select("id,from_status,to_status,note,created_at,reviewer_id").eq("article_id", id).order("created_at", { ascending: false }),
     db.from("article_versions").select("id,version_number,headline,created_at").eq("article_id", id).order("version_number", { ascending: false }).limit(20),
     db.from("articles").select("id,language_code,status").eq("translation_group", a.translation_group),
     db.from("article_stats").select("view_count").eq("article_id", id).maybeSingle(),
+    db.from("editorial_comments").select("id,body,is_resolved,created_at,author_id,author:profiles(full_name,display_name)").eq("article_id", id).order("created_at"),
+    db.from("article_sources").select("*").eq("article_id", id).order("created_at"),
   ]);
   const isAuthor = a.author_id === uid;
   const status = a.status as Status;
@@ -38,6 +41,12 @@ export default async function EditArticle({ params, searchParams }: P) {
       <PageTitle action={<div className="flex items-center gap-2 text-sm"><StatusBadge status={status} />{live && <Link href={`/${a.language_code}/news/${a.slug}`} target="_blank" className="font-bold text-red underline">View live ↗</Link>}<span className="text-gray-500">{stats?.view_count ?? 0} views</span></div>}>
         Edit story
       </PageTitle>
+      <p className="-mt-4 mb-4 flex flex-wrap gap-3 text-sm">
+        <Link href={`/newsroom/preview/${id}`} target="_blank" className="font-bold text-red underline">Preview as readers see it ↗</Link>
+        {a.priority !== "normal" && <span className={`rounded px-2 font-bold ${a.priority === "urgent" ? "bg-red text-white" : "bg-amber-100 text-amber-800"}`}>{a.priority}</span>}
+        {a.embargo_until && new Date(a.embargo_until) > new Date() && <span className="rounded bg-gray-800 px-2 text-white">Embargo until {ist(a.embargo_until)}</span>}
+        {a.is_retracted && <span className="rounded bg-red px-2 font-bold text-white">Retracted</span>}
+      </p>
       {sp.error && <p role="alert" className="mb-4 rounded bg-red/10 p-3 text-sm text-red">{sp.error}</p>}
       {sp.moved && <p role="status" className="mb-4 rounded bg-green-50 p-3 text-sm text-green-800">Moved to “{sp.moved.replace("_", " ")}”.</p>}
       {sp.created && <p role="status" className="mb-4 rounded bg-green-50 p-3 text-sm text-green-800">Draft created.</p>}
@@ -83,7 +92,8 @@ export default async function EditArticle({ params, searchParams }: P) {
             {(versions ?? []).map((v) => (
               <li key={v.id} className="flex items-center justify-between gap-2">
                 <span><strong>v{v.version_number}</strong> · {ist(v.created_at)}<br /><span className="text-gray-500">{v.headline.slice(0, 60)}</span></span>
-                {!readOnly && <form action={restoreVersion}><input type="hidden" name="id" value={id} /><input type="hidden" name="version" value={v.id} /><button className="text-xs font-bold text-red underline">Restore</button></form>}
+                <span className="flex shrink-0 gap-2"><Link href={`/newsroom/articles/${id}/compare?v=${v.id}`} className="text-xs underline">Compare</Link>
+                {!readOnly && <form action={restoreVersion}><input type="hidden" name="id" value={id} /><input type="hidden" name="version" value={v.id} /><button className="text-xs font-bold text-red underline">Restore</button></form>}</span>
               </li>
             ))}
             {!versions?.length && <li className="text-gray-400">Versions appear after the first edit.</li>}
@@ -117,6 +127,73 @@ export default async function EditArticle({ params, searchParams }: P) {
           )}
         </section>
       </div>
+
+      <div className="mt-6 grid gap-6 lg:grid-cols-2">
+        <section id="comments" className="rounded-lg bg-white p-4 text-sm shadow-sm">
+          <p className="mb-3 font-black uppercase">Newsroom comments <span className="font-normal text-gray-400">(never public)</span></p>
+          <ul className="mb-3 space-y-3">
+            {(comments ?? []).map((c) => {
+              const who = c.author as unknown as { full_name: string | null; display_name: string | null } | null;
+              return (
+                <li key={c.id} className={`rounded border p-2 ${c.is_resolved ? "opacity-50" : ""}`}>
+                  <p className="whitespace-pre-wrap">{c.body}</p>
+                  <p className="mt-1 flex justify-between text-xs text-gray-500"><span>{who?.display_name || who?.full_name || "Colleague"} · {ist(c.created_at)}</span>
+                    {!c.is_resolved && <form action={resolveComment}><input type="hidden" name="id" value={c.id} /><input type="hidden" name="article_id" value={id} /><button className="underline">Resolve</button></form>}</p>
+                </li>
+              );
+            })}
+            {!comments?.length && <li className="text-gray-400">No comments yet.</li>}
+          </ul>
+          <form action={addComment} className="flex gap-2">
+            <input type="hidden" name="article_id" value={id} />
+            <textarea name="body" rows={2} required placeholder="Note for the reporter or editors…" className="flex-1 rounded border-2 px-2 py-1.5" />
+            <button className="self-end rounded-full bg-ink px-4 py-2 font-bold text-white hover:bg-red">Post</button>
+          </form>
+        </section>
+
+        <section className="rounded-lg bg-white p-4 text-sm shadow-sm">
+          <p className="mb-3 font-black uppercase">Sources <span className="font-normal text-gray-400">(internal record)</span></p>
+          <ul className="mb-3 space-y-2">
+            {(sources ?? []).map((src) => (
+              <li key={src.id} className="flex items-start justify-between gap-2 rounded border p-2">
+                <div>
+                  <p className="font-bold">{src.is_confidential && <span className="me-1 rounded bg-red px-1 text-xs text-white">CONFIDENTIAL</span>}{src.name} <span className="text-xs font-normal text-gray-500">{src.source_type}</span></p>
+                  {src.description && <p className="text-gray-600">{src.description}</p>}
+                  {src.url && <a href={src.url} target="_blank" rel="noopener noreferrer" className="break-all text-xs text-red underline">{src.url}</a>}
+                  {src.contact && <p className="font-mono text-xs">{src.contact}</p>}
+                </div>
+                <form action={removeSource}><input type="hidden" name="id" value={src.id} /><input type="hidden" name="article_id" value={id} /><button aria-label="Remove source" className="text-red">✕</button></form>
+              </li>
+            ))}
+            {!sources?.length && <li className="text-gray-400">No sources recorded.</li>}
+          </ul>
+          <details>
+            <summary className="cursor-pointer font-bold">+ Add source</summary>
+            <form action={addSource} className="mt-2 grid gap-2 md:grid-cols-2">
+              <input type="hidden" name="article_id" value={id} />
+              <input name="name" required placeholder="Name / document" className="rounded border-2 px-2 py-1.5" />
+              <select name="source_type" className="rounded border-2 px-2 py-1.5">{["person", "official", "document", "organisation", "media", "social", "other"].map((t) => <option key={t}>{t}</option>)}</select>
+              <input name="url" placeholder="Link (optional)" className="rounded border-2 px-2 py-1.5" />
+              <input name="contact" placeholder="Contact (optional)" className="rounded border-2 px-2 py-1.5" />
+              <input name="description" placeholder="What they confirmed" className="rounded border-2 px-2 py-1.5 md:col-span-2" />
+              <label className="flex items-center gap-2"><input type="checkbox" name="is_confidential" /> Confidential (only the author and reviewing editors can see it)</label>
+              <button className="rounded-full bg-ink px-4 py-2 font-bold text-white hover:bg-red">Save source</button>
+            </form>
+          </details>
+        </section>
+      </div>
+
+      {permissions.has("articles.publish") && live && !a.is_retracted && (
+        <details className="mt-6 rounded-lg border-2 border-red bg-white p-4 text-sm">
+          <summary className="cursor-pointer font-bold text-red">Retract this story</summary>
+          <p className="my-2 text-gray-600">Use only when the story is fundamentally wrong. It stays online with a public retraction notice at the top (for transparency); use Unpublish to take it down instead.</p>
+          <form action={retractArticle} className="flex gap-2">
+            <input type="hidden" name="id" value={id} />
+            <input name="note" required placeholder="Public note: what was wrong and why it is retracted" className="flex-1 rounded border-2 px-2 py-1.5" />
+            <button className="rounded-full bg-red px-4 py-2 font-bold text-white">Retract</button>
+          </form>
+        </details>
+      )}
     </>
   );
 }

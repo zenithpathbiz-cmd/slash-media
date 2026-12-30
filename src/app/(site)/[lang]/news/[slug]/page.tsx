@@ -1,12 +1,14 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound, permanentRedirect } from "next/navigation";
-import ReactMarkdown from "react-markdown";
 import { ListCard } from "@/components/site/ArticleCard";
 import { ReaderTools } from "@/components/site/ReaderTools";
 import { ShareButtons } from "@/components/site/ShareButtons";
 import { ViewTracker } from "@/components/site/ViewTracker";
 import { SaveButton } from "@/components/site/SaveButton";
+import { StoryBody, type RelatedMap } from "@/components/site/StoryBody";
+import { parseBlocks, relatedSlugs } from "@/lib/blocks";
+import { publicClient } from "@/lib/supabase/public";
 import { FactCheckCard, Gallery, VideoEmbed, youtubeId } from "@/components/site/StoryParts";
 import { articlePath, authorCard, getArticle, getCategories, getDistricts, getLanguages, getTranslations, listArticles, resolveRedirect } from "@/lib/data";
 import { SITE_URL } from "@/lib/env";
@@ -50,6 +52,12 @@ export default async function ArticlePage({ params }: P) {
   }
   const d = t(lang);
   const author = a.author_id ? await authorCard({ id: a.author_id }) : null;
+  const slugs = relatedSlugs(parseBlocks(a.body));
+  const relatedMap: RelatedMap = {};
+  if (slugs.length) {
+    const { data } = await publicClient()!.from("live_articles").select("language_code,slug,headline,cover_image_url").eq("language_code", lang).in("slug", slugs);
+    (data ?? []).forEach((r) => { relatedMap[r.slug] = { href: articlePath(r), headline: r.headline, image: r.cover_image_url }; });
+  }
   const [cats, districts, translations, langs] = await Promise.all([getCategories(), getDistricts(), getTranslations(a.translation_group), getLanguages()]);
   const cat = cats.find((c) => c.id === a.category_id);
   const place = districts.find((x) => x.id === a.location_id);
@@ -89,6 +97,12 @@ export default async function ArticlePage({ params }: P) {
           {cat && <> <span className="text-red">/</span> <Link href={`/${lang}/category/${cat.slug}`} className="hover:text-red">{localName(cat.names, lang)}</Link></>}
           {place && <> <span className="text-red">/</span> <Link href={`/${lang}/district/${place.slug}`} className="hover:text-red">{localName(place.names, lang)}</Link></>}
         </nav>
+        {a.is_retracted && (
+          <div role="alert" className="mb-4 rounded border-2 border-red bg-red/5 p-4">
+            <p className="font-black uppercase text-red">/ Retracted · वापस ली गई</p>
+            {a.retraction_note && <p className="mt-1 text-sm">{a.retraction_note}</p>}
+          </div>
+        )}
         {a.is_sponsored && <p className="mb-3 inline-block border-2 border-ink px-2 py-0.5 text-xs font-black uppercase">{d.sponsored}</p>}
         {a.is_breaking && <p className="mb-3 ms-2 inline-block bg-red px-2 py-0.5 text-xs font-black uppercase text-white">{d.breaking}</p>}
         <h1 className="font-[family-name:var(--font-display)] text-3xl font-extrabold leading-tight md:text-5xl">{a.headline}</h1>
@@ -120,7 +134,7 @@ export default async function ArticlePage({ params }: P) {
         {a.video_url && youtubeId(a.video_url) && <VideoEmbed url={a.video_url} title={a.headline} />}
         {a.summary && <p className="my-6 border-s-4 border-red ps-4 text-lg font-semibold">{a.summary}</p>}
         {a.article_type === "fact_check" && a.fact_check && <FactCheckCard fc={a.fact_check} d={d} />}
-        <div className="prose-news"><ReactMarkdown>{a.body}</ReactMarkdown></div>
+        <StoryBody body={a.body} related={relatedMap} />
         {a.gallery?.length > 0 && <Gallery items={a.gallery} label={d.gallery} />}
         {a.tags?.length > 0 && (
           <ul className="mt-6 flex flex-wrap gap-2">{a.tags.map((tag) => <li key={tag}><Link href={`/${lang}/tag/${encodeURIComponent(tag)}`} className="rounded-full bg-soft px-3 py-1 text-sm font-semibold hover:bg-red hover:text-white">#{tag}</Link></li>)}</ul>

@@ -4,12 +4,17 @@ import type { Profile } from "@/lib/auth";
 import type { Perms } from "@/lib/roles";
 import { signOut } from "@/app/(newsroom)/newsroom/actions";
 
-export function Shell({ profile, perms, roleName, children }: { profile: Profile; perms: Perms; roleName: string; children: React.ReactNode }) {
+export function Shell({ profile, perms, roleName, unread = 0, children }: { profile: Profile; perms: Perms; roleName: string; unread?: number; children: React.ReactNode }) {
   const nav: [string, string, boolean][] = [
     ["/newsroom", "Dashboard", true],
+    ["/newsroom/notifications", unread ? `Notifications (${unread})` : "Notifications", true],
     ["/newsroom/articles", "Articles", true],
     ["/newsroom/articles/new", "+ New story", perms.has("articles.create")],
     ["/newsroom/review", "Review queue", perms.has("articles.review")],
+    ["/newsroom/assignments", "Assignments", true],
+    ["/newsroom/calendar", "Calendar", true],
+    ["/newsroom/translations", "Translations", perms.has("articles.view_all")],
+    ["/newsroom/media", "Media library", perms.has("media.upload") || perms.has("articles.view_all")],
     ["/newsroom/tips", "News tips", perms.has("tips.manage")],
     ["/newsroom/homepage", "Homepage builder", perms.has("homepage.manage")],
     ["/newsroom/analytics", "Analytics", perms.has("analytics.view")],
@@ -26,6 +31,7 @@ export function Shell({ profile, perms, roleName, children }: { profile: Profile
     <div className="md:flex">
       <aside className="bg-ink text-white md:fixed md:inset-y-0 md:flex md:w-60 md:flex-col">
         <div className="flex items-center justify-between p-4 md:block">
+          <Link href="/newsroom/notifications" aria-label={`${unread} unread notifications`} className="relative float-right me-1 mt-1 text-xl md:hidden">🔔{unread > 0 && <span className="absolute -end-2 -top-1 rounded-full bg-red px-1.5 text-[10px] font-bold">{unread}</span>}</Link>
           <Link href="/newsroom" className="inline-block rounded bg-white p-1.5"><Image src="/slash-logo.png" alt="SLASH" width={640} height={224} className="h-8 w-auto" /></Link>
           <p className="text-xs font-black uppercase tracking-widest text-red md:mt-3">/ Newsroom</p>
         </div>

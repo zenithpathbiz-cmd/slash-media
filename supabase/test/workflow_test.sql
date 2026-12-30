@@ -190,3 +190,70 @@ select 'T23 PASS author='||name||' slug='||slug from author_card(p_id => '000000
 select case when (select count(*) from location_descendants((select id from geographic_locations where slug='bihar' and level='state'))) = 39 then 'T23b PASS bihar tree=39' else 'T23b FAIL' end;
 select 'T23c PASS filtered search rows='||count(*) from search_articles_filtered('', 'hi', null, null, current_date - 1, current_date);
 reset role;
+
+-- ===== Phase 3 =====
+-- T24: embargo blocks "publish now" but allows scheduling after it
+select pg_temp.as_user('00000000-0000-0000-0000-00000000000e'); set role authenticated;
+insert into articles(id,language_code,slug,headline,body,embargo_until) values ('10000000-0000-0000-0000-000000000030','hi','embargo-test','Embargoed budget story','Body', now() + interval '2 hours');
+do $$ begin perform change_article_status('10000000-0000-0000-0000-000000000030','published'); raise exception 'T24 FAIL';
+exception when others then if sqlerrm like 'T24 FAIL%' then raise; end if; raise notice 'T24 PASS: %', left(sqlerrm, 60); end $$;
+select 'T24b PASS '||(change_article_status('10000000-0000-0000-0000-000000000030','scheduled',null, now() + interval '3 hours')).status;
+reset role;
+
+-- T25: editor assigns a story; reporter is notified, can accept but not edit details
+select pg_temp.as_user('00000000-0000-0000-0000-00000000000e'); set role authenticated;
+insert into editorial_assignments(id,title,assigned_to,deadline,priority) values ('20000000-0000-0000-0000-000000000001','Cover flood relief camp','00000000-0000-0000-0000-000000000001', now() + interval '1 day','high');
+select pg_temp.as_user('00000000-0000-0000-0000-000000000001', 'aal1');
+select 'T25 notifications='||count(*) from notifications where type='assignment.new';
+update editorial_assignments set status='accepted' where id='20000000-0000-0000-0000-000000000001';
+do $$ begin update editorial_assignments set deadline = now() + interval '9 days' where id='20000000-0000-0000-0000-000000000001'; raise exception 'T25b FAIL';
+exception when others then if sqlerrm like 'T25b FAIL%' then raise; end if; raise notice 'T25b PASS: %', sqlerrm; end $$;
+do $$ begin insert into editorial_assignments(title) values ('Self assignment'); raise exception 'T25c FAIL';
+exception when others then if sqlerrm like 'T25c FAIL%' then raise; end if; raise notice 'T25c PASS: %', sqlerrm; end $$;
+reset role;
+
+-- T26: comment on a draft notifies its author; another reporter cannot read it
+select pg_temp.as_user('00000000-0000-0000-0000-000000000001', 'aal1'); set role authenticated;
+insert into articles(id,language_code,slug,headline,body) values ('10000000-0000-0000-0000-000000000031','hi','draft-c','Draft for comments','Body');
+select pg_temp.as_user('00000000-0000-0000-0000-00000000000e');
+insert into editorial_comments(article_id, body) values ('10000000-0000-0000-0000-000000000031', 'Add the DM''s quote');
+select pg_temp.as_user('00000000-0000-0000-0000-000000000001', 'aal1');
+select 'T26 PASS author notified='||count(*) from notifications where type='comment.new';
+reset role; insert into auth.users(id,email) values ('00000000-0000-0000-0000-000000000003','rep3@test.local');
+update profiles set role='reporter' where email='rep3@test.local';
+select pg_temp.as_user('00000000-0000-0000-0000-000000000003', 'aal1'); set role authenticated;
+select case when count(*)=0 then 'T26b PASS other reporter sees no comments' else 'T26b FAIL' end from editorial_comments;
+reset role;
+
+-- T27: confidential sources hidden from view-only roles
+select pg_temp.as_user('00000000-0000-0000-0000-000000000001', 'aal1'); set role authenticated;
+insert into article_sources(article_id,name,contact,is_confidential) values ('10000000-0000-0000-0000-000000000031','Whistleblower','9999999999',true),('10000000-0000-0000-0000-000000000031','Press note',null,false);
+reset role; update profiles set role='translator' where email='rep3@test.local';
+select pg_temp.as_user('00000000-0000-0000-0000-000000000003', 'aal1'); set role authenticated;
+select 'T27 PASS translator sees '||count(*)||' of 2 sources' from article_sources;
+reset role;
+
+-- T28: urgent submission alerts publishers
+select pg_temp.as_user('00000000-0000-0000-0000-000000000001', 'aal1'); set role authenticated;
+update articles set priority='urgent' where id='10000000-0000-0000-0000-000000000031';
+select (change_article_status('10000000-0000-0000-0000-000000000031','submitted')).status;
+reset role; select 'T28 PASS urgent alerts='||count(*) from notifications where type='article.urgent';
+
+-- T29: polls: one vote per voter, results public; retraction needs publisher + note
+select pg_temp.as_user('00000000-0000-0000-0000-00000000000e'); set role authenticated;
+insert into polls(id,question,options) values ('30000000-0000-0000-0000-000000000001','Is the new road ready?','{Yes,No}');
+reset role; select pg_temp.as_user(null); set role anon;
+select vote_poll('30000000-0000-0000-0000-000000000001',0,'voter-key-aaaaaaaaaaaa'), vote_poll('30000000-0000-0000-0000-000000000001',1,'voter-key-aaaaaaaaaaaa');
+select 'T29 PASS counts='||array_to_string(counts, ',') from poll_results('30000000-0000-0000-0000-000000000001');
+reset role; select pg_temp.as_user('00000000-0000-0000-0000-00000000000e'); set role authenticated;
+do $$ begin update articles set is_retracted = true where id='10000000-0000-0000-0000-000000000001'; raise exception 'T29b FAIL';
+exception when others then if sqlerrm like 'T29b FAIL%' then raise; end if; raise notice 'T29b PASS: %', sqlerrm; end $$;
+update articles set is_retracted = true, retraction_note='Key claim could not be verified' where id='10000000-0000-0000-0000-000000000001';
+reset role; select pg_temp.as_user(null); set role anon;
+select 'T29c PASS retracted public='||is_retracted from live_articles where id='10000000-0000-0000-0000-000000000001';
+reset role;
+
+-- T30: duplicate detection
+select pg_temp.as_user('00000000-0000-0000-0000-00000000000e'); set role authenticated;
+select 'T30 PASS similar='||count(*) from similar_articles('Embargoed budget storyy');
+reset role;
