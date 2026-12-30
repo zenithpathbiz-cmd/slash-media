@@ -141,6 +141,16 @@ export default async function ArticlePage({ params }: P) {
         )}
 
         {a.source_attribution && <p className="mt-6 text-sm text-muted"><strong>{d.source}:</strong> {a.source_attribution}</p>}
+        {a.is_ai_generated && (
+          <p className="mt-3 rounded border border-line bg-soft p-3 text-sm text-muted">
+            <strong>{lang === "en" ? "AI-assisted story" : lang === "ur" ? "اے آئی کی مدد سے تیار خبر" : "एआई की मदद से तैयार खबर"}:</strong>{" "}
+            {lang === "en"
+              ? "Written by the SLASH AI Desk from the sources named above and cross-checked against them. Spotted an error? Tell us through the tip page."
+              : lang === "ur"
+                ? "یہ خبر SLASH AI ڈیسک نے اوپر دیے گئے ذرائع سے لکھی اور ان سے جانچی ہے۔ غلطی دکھے تو ہمیں بتائیں۔"
+                : "यह खबर SLASH AI डेस्क ने ऊपर दिए गए स्रोतों के आधार पर लिखी है और उन्हीं से मिलान किया है। कोई गलती दिखे तो टिप पेज से हमें बताएँ।"}
+          </p>
+        )}
         {a.corrections?.length > 0 && (
           <section className="mt-6 rounded border border-line bg-soft p-4 text-sm">
             <h2 className="font-bold">{d.corrections}</h2>

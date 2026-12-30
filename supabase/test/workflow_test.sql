@@ -280,3 +280,33 @@ reset role; update site_settings set value='{"per_hour":1,"per_day":5}' where ke
 select pg_temp.as_user('00000000-0000-0000-0000-000000000001'); set role authenticated;
 select 'T31h PASS over limit allowed='||allowed from ai_quota();
 reset role;
+
+-- T32: News Outsource Agent bot account is boxed in by the database
+insert into auth.users(id,email,raw_user_meta_data) values ('00000000-0000-0000-0000-0000000000ad','desk@test.local','{"full_name":"SLASH AI Desk"}');
+select pg_temp.as_user('00000000-0000-0000-0000-00000000000a'); set role authenticated;
+update profiles set role='ai_desk' where email='desk@test.local';
+reset role; select pg_temp.as_user('00000000-0000-0000-0000-0000000000ad'); set role authenticated;
+do $$ begin insert into articles(language_code,slug,headline,body,status) values('hi','ai-1','AI desk story one','Body','published'); raise exception 'T32 FAIL';
+exception when others then if sqlerrm like 'T32 FAIL%' then raise; end if; raise notice 'T32 PASS: %', sqlerrm; end $$;
+insert into articles(id,language_code,slug,headline,body,status,is_featured,is_breaking)
+  values('32000000-0000-0000-0000-000000000001','hi','ai-2','AI desk story two','Body','submitted',true,true);
+select 'T32b PASS ai='||is_ai_generated||' featured='||is_featured||' breaking='||is_breaking from articles where id='32000000-0000-0000-0000-000000000001';
+reset role; update site_settings set value = value || '{"mode":"auto","daily_publish_cap":1}' where key='ai_outsource';
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000ad'); set role authenticated;
+insert into articles(language_code,slug,headline,body,status) values('hi','ai-3','AI desk story three','Body','published');
+select 'T32c PASS published by bot='||count(*) from articles where slug='ai-3' and status='published';
+do $$ begin insert into articles(language_code,slug,headline,body,status) values('hi','ai-4','AI desk story four','Body','published'); raise exception 'T32d FAIL';
+exception when others then if sqlerrm like 'T32d FAIL%' then raise; end if; raise notice 'T32d PASS: %', sqlerrm; end $$;
+do $$ begin update articles set headline='Hijacked by bot' where id='10000000-0000-0000-0000-000000000001';
+  if found then raise exception 'T32e FAIL'; end if; raise notice 'T32e PASS: no rows changed';
+exception when others then if sqlerrm like 'T32e FAIL%' then raise; end if; raise notice 'T32e PASS: %', sqlerrm; end $$;
+do $$ begin insert into articles(language_code,slug,headline,body,status,is_sponsored,article_type) values('hi','ai-5','AI sponsored story','Body','submitted',true,'sponsored'); raise exception 'T32f FAIL';
+exception when others then if sqlerrm like 'T32f FAIL%' then raise; end if; raise notice 'T32f PASS: %', sqlerrm; end $$;
+insert into outsource_items(url,title) values('https://example.com/a','Example item');
+select 'T32g PASS bot sees items='||count(*) from outsource_items;
+select pg_temp.as_user('00000000-0000-0000-0000-000000000001');
+select 'T32h PASS reporter sees items='||count(*) from outsource_items;
+insert into articles(id,language_code,slug,headline,body,is_ai_generated,ai_verification)
+  values('32000000-0000-0000-0000-000000000009','hi','fake-ai','Reporter fake AI label','Body',true,'{"x":1}');
+select 'T32i PASS reporter ai flag='||is_ai_generated||' report='||coalesce(ai_verification::text,'null') from articles where id='32000000-0000-0000-0000-000000000009';
+reset role; update site_settings set value = value || '{"mode":"review"}' where key='ai_outsource';

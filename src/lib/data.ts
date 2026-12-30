@@ -18,7 +18,7 @@ export type Article = ArticleCard & {
   corrections: { date: string; note: string }[];
   video_url: string | null; gallery: { url: string; caption?: string; credit?: string }[];
   fact_check: { claim?: string; claimant?: string; verdict: string; explanation?: string } | null;
-  is_retracted?: boolean; retraction_note?: string | null;
+  is_retracted?: boolean; retraction_note?: string | null; is_ai_generated?: boolean;
 };
 
 const CARD = "id,language_code,slug,headline,summary,cover_image_url,article_type,is_breaking,is_featured,is_sponsored,published_at,category_id,location_id,byline,view_count,is_editors_pick,author_id";

@@ -62,9 +62,68 @@ are on the AI Desk for users with *Manage AI agents*. Set a monthly budget in AI
 **Add a task**: add it to `TASKS` in `catalog.ts` and to `TASK_DEFS` in `agents.ts` (schema + prompt). It appears
 in the UI automatically.
 
-## Not included yet
+## Not included yet (first four agents)
 
 - Automatic posting to Facebook/X/WhatsApp (needs Meta Business verification and the WhatsApp Business API) —
   the Growth Agent prepares the text; posting is manual for now.
 - Audio/video generation (text-to-speech, video rendering) — the agent writes scripts; voice and video are produced by the team.
-- Scheduled trend scans by e-mail / notifications — needs a cron job with a server key; currently run on demand.
+- Scheduled trend scans for the Newsroom Agent (the News Outsource Agent below does run on a schedule).
+
+---
+
+# 5th agent: 📰 News Outsource Agent (Master AI Desk)
+
+Picks India and international news from feeds in **any language**, reads the source pages, cross-checks them,
+writes an **original** story in SLASH style in the main edition, creates the other editions, and **publishes it
+itself only when every safety gate passes**. Everything else lands in the normal review queue with a report.
+
+## How one run works
+
+1. **Collect**: the RSS feeds in the settings + Google News searches for each topic (Hindi and English), last 24–36 h.
+   Every link is stored in `outsource_items` so the same item is never used twice.
+2. **Pick** (fast model): groups items about the same event across sources and languages, skips what SLASH already
+   covered, gossip and promotions, scores importance for Bihar readers.
+3. **Read**: opens up to 4 source pages from different publishers and keeps only the article paragraphs (no images).
+4. **Write** (smart model): original story, every fact attributed ("BBC के अनुसार…"), conflicts between sources shown,
+   sources listed at the end. No copied sentences.
+5. **Verify** (a second, separate smart-model call): compares the draft with the source texts sentence by sentence —
+   unsupported claims, copied passages, legal flags, rumour, sensitive topic, risk level, verdict.
+6. **Gates** — auto-publish only if *all* pass, otherwise the story goes to review (or is dropped if rejected):
+   mode is `auto` · verdict `publish` · risk `low` · no unsupported claim · no copied text · no legal flag ·
+   not rumour · not on the never-auto-publish list · enough independent sources (default 2; a government/UN source
+   counts as two) · writer confidence ≥ 0.7.
+7. **Save**: story (byline "SLASH AI Desk", label "AI-assisted" shown to readers, sources in `article_sources`,
+   full verification report in `articles.ai_verification`, gate results as an internal comment) → other editions in the
+   same translation group with the same status.
+
+## Database safety locks (cannot be bypassed from the app)
+
+The bot runs as its own account with role **AI News Desk (bot)** (`ai_desk`). A database trigger makes sure it:
+can only create/change its own stories · always carries the AI label · can never feature, mark breaking or publish
+sponsored content · **cannot publish at all unless the mode is "auto"** · cannot publish more than the daily cap
+(every edition counts). People cannot fake the AI label or edit a verification report. Tests: `T32*`.
+
+## Setup
+
+1. Run migration `supabase/migrations/20261231000200_ai_outsource.sql` (after `…000100_ai_agents.sql`).
+2. **Bot account**: create a new user in Supabase → Authentication → Add user (e.g. `aidesk@your-domain`, strong
+   password, auto-confirm). In Newsroom → Users give it the role **AI News Desk (bot)**. Never use it as a person.
+3. Vercel → Settings → Environment Variables: `AI_DESK_EMAIL`, `AI_DESK_PASSWORD`, `CRON_SECRET` (random, 32+ chars). Redeploy.
+4. **Schedule**: `vercel.json` runs it once a day (the Vercel Hobby limit). For every 30 minutes, the GitHub Action
+   `.github/workflows/news-desk.yml` is included: add repository secrets `SITE_URL` and `CRON_SECRET`
+   (GitHub → Settings → Secrets and variables → Actions). On Vercel Pro you can change the cron in `vercel.json` instead.
+5. Newsroom → **AI Desk → News Outsource Agent**: check the feed list, languages and limits. Start with
+   **"Write drafts, editors publish"** for a week, read what it writes, then switch to **Auto-publish**.
+   *Run the desk now* runs it on demand.
+
+## Cost guide
+
+Per story: 1 pick share + 1 write + 1 verify + 1 per extra edition. With Hindi + English and 3 stories per run every
+30 minutes that is up to ~300 smart-model calls a day — set `stories_per_run`, the number of editions, and an
+AI Gateway budget to control spend.
+
+## Legal note
+
+SLASH is the publisher of everything the desk publishes (IT Rules 2021 code of ethics, defamation, copyright).
+The desk rewrites and attributes rather than copying, and never copies images, but an editor should still check
+the AI-published list every day. Corrections and retractions work as for any story.
