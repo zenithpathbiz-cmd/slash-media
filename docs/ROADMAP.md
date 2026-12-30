@@ -10,6 +10,15 @@ password reset, audit log viewer, brand design system with self-hosted fonts, CI
 See [`PHASE-2-REPORT.md`](PHASE-2-REPORT.md): homepage builder, 12 SLASH verticals, fact-check/video/gallery templates,
 author, tag and archive pages, regional hierarchy to village level, filtered search, newsletter, redirects.
 
+## Phase 3 — Editorial CMS: complete
+
+See [`PHASE-3-REPORT.md`](PHASE-3-REPORT.md).
+
+## Phase 4 — Reporter network: complete
+
+See [`PHASE-4-REPORT.md`](PHASE-4-REPORT.md): applications, document verification, digital ID cards with QR verification,
+reporter dashboard, offline field filing with interview recording, payments, tip assignment.
+
 ## Built in this MVP
 
 | Spec section | Status |

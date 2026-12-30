@@ -50,7 +50,7 @@ export async function requireNewsroom(permission?: string) {
     const verified = (data?.totp ?? []).some((f) => f.status === "verified");
     redirect(verified ? "/newsroom/security/verify" : "/newsroom/security?setup=1");
   }
-  if (!s.permissions.has("newsroom.access")) redirect("/newsroom/login?pending=1");
+  if (!s.permissions.has("newsroom.access")) redirect("/newsroom/apply");
   if (permission && !s.permissions.has(permission)) redirect("/newsroom?denied=1");
   return { ...s, profile: s.profile };
 }

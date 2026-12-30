@@ -24,7 +24,7 @@ async function sha256(file: File) {
   const buf = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
   return Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, "0")).join("");
 }
-const TOOLS = ["Table", "Quote", "Image", "YouTube", "Audio", "Social post", "Timeline", "Poll", "Related story", "Source", "Ad slot"] as const;
+const TOOLS = ["Table", "Quote", "Image", "YouTube", "Video file", "Audio", "Social post", "Timeline", "Poll", "Related story", "Source", "Ad slot"] as const;
 const toLocal = (iso?: string | null) => iso ? new Date(new Date(iso).getTime() + 5.5 * 3600_000).toISOString().slice(0, 16) : "";
 type Place = { value: string; label: string; districtId: string | null };
 
@@ -57,6 +57,7 @@ export function ArticleEditor({ article, languages, categories, districts, place
       case "Quote": { const q = prompt("Quote text"); if (q) insert(`{{quote ${q} | ${prompt("Who said it?") ?? ""}}}`); return; }
       case "Image": return openPicker("body");
       case "YouTube": { const u = prompt("YouTube link (https://…)"); if (u) insert(`{{youtube ${u}}}`); return; }
+      case "Video file": { const u = prompt("Video file link (https://….mp4) — upload it from 📱 File from field or the media library"); if (u) insert(`{{video ${u}}}`); return; }
       case "Audio": { const u = prompt("Audio file link (https://….mp3)"); if (u) insert(`{{audio ${u}}}`); return; }
       case "Social post": { const u = prompt("Link to the X / Instagram / Facebook post"); if (u) insert(`{{embed ${u}}}`); return; }
       case "Timeline": return insert("{{timeline}}\n2026-01-01 | First event\n2026-02-01 | Next event\n{{/timeline}}");

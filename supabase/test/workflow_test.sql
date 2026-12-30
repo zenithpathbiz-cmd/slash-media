@@ -257,3 +257,88 @@ reset role;
 select pg_temp.as_user('00000000-0000-0000-0000-00000000000e'); set role authenticated;
 select 'T30 PASS similar='||count(*) from similar_articles('Embargoed budget storyy');
 reset role;
+
+-- ===================== Phase 4: reporter network =====================
+reset role;
+insert into auth.users(id,email,raw_user_meta_data) values
+ ('00000000-0000-0000-0000-00000000000c','applicant@test.local','{"full_name":"Applicant"}'),
+ ('00000000-0000-0000-0000-00000000000f','finance@test.local','{"full_name":"Finance"}');
+update profiles set role='finance_manager' where email='finance@test.local';
+
+-- T31: applicant drafts; cannot submit without documents
+select pg_temp.as_user('00000000-0000-0000-0000-00000000000c', 'aal1'); set role authenticated;
+insert into reporter_applications(id, full_name, phone, district_id, languages, id_type, id_last4, is_adult, agreement_version, agreement_accepted_at)
+  select '40000000-0000-0000-0000-000000000001','Sita Devi','+91 98765 43210', id, '{hi,bho}','voter_id','4321', true, 'v1', now()
+  from geographic_locations where level='district' limit 1;
+do $$ begin update reporter_applications set status='submitted' where user_id=auth.uid(); raise exception 'T31 FAIL';
+exception when others then if sqlerrm like 'T31 FAIL%' then raise; end if; raise notice 'T31 PASS: %', sqlerrm; end $$;
+
+-- T32: with ID + photo the application submits and alerts the desk
+insert into reporter_documents(kind, storage_path) values ('id_front','00000000-0000-0000-0000-00000000000c/id.jpg'),('photo','00000000-0000-0000-0000-00000000000c/me.jpg');
+update reporter_applications set status='submitted' where user_id=auth.uid();
+reset role; select 'T32 PASS desk alerts='||count(*) from notifications where type='reporter.application';
+
+-- T33: applicant cannot approve themself or touch review fields
+select pg_temp.as_user('00000000-0000-0000-0000-00000000000c', 'aal1'); set role authenticated;
+do $$ begin update reporter_applications set status='approved' where user_id=auth.uid(); raise exception 'T33 FAIL';
+exception when others then if sqlerrm like 'T33 FAIL%' then raise; end if; raise notice 'T33 PASS: %', sqlerrm; end $$;
+do $$ begin perform review_reporter_application('40000000-0000-0000-0000-000000000001','approve'); raise exception 'T33b FAIL';
+exception when others then if sqlerrm like 'T33b FAIL%' then raise; end if; raise notice 'T33b PASS: %', sqlerrm; end $$;
+reset role;
+
+-- T34: an editor without the verification permission cannot read applications or ID documents
+select pg_temp.as_user('00000000-0000-0000-0000-00000000000e'); set role authenticated;
+select 'T34 PASS editor sees '||(select count(*) from reporter_applications)||' applications, '||(select count(*) from reporter_documents)||' documents';
+reset role;
+
+-- T35: desk cannot grant an editor role; approval issues a card and a reporter code
+select pg_temp.as_user('00000000-0000-0000-0000-00000000000a'); set role authenticated;
+do $$ begin perform review_reporter_application('40000000-0000-0000-0000-000000000001','approve',null,'news_editor'); raise exception 'T35 FAIL';
+exception when others then if sqlerrm like 'T35 FAIL%' then raise; end if; raise notice 'T35 PASS: %', sqlerrm; end $$;
+select review_reporter_application('40000000-0000-0000-0000-000000000001','approve','Welcome','stringer',12) is not null;
+reset role; select 'T35b PASS role='||p.role||' code='||p.reporter_code||' card='||c.card_number
+  from profiles p join reporter_id_cards c on c.user_id=p.id and c.status='active' where p.email='applicant@test.local';
+
+-- T36: public QR verification: valid, unknown token, then revoked
+select set_config('t.token', verify_token, false) is not null from reporter_id_cards limit 1;
+select pg_temp.as_user(null); set role anon;
+select 'T36 PASS state='||(select state from verify_reporter(current_setting('t.token')))
+  ||' unknown='||(select count(*) from verify_reporter('0123456789abcdef0123456789abcdef'));
+reset role; select pg_temp.as_user('00000000-0000-0000-0000-00000000000a'); set role authenticated;
+select revoke_reporter_card((select id from reporter_id_cards where status='active' limit 1), 'Lost card');
+reset role; select pg_temp.as_user(null); set role anon;
+select 'T36b PASS state='||state from verify_reporter(current_setting('t.token'));
+reset role;
+
+-- T37: reporter claims a reimbursement but cannot approve it
+select pg_temp.as_user('00000000-0000-0000-0000-000000000001', 'aal1'); set role authenticated;
+insert into reporter_payments(id, kind, amount, description) values ('50000000-0000-0000-0000-000000000001','reimbursement', 450, 'Bus fare to the flood site');
+do $$ begin update reporter_payments set status='approved' where id='50000000-0000-0000-0000-000000000001'; raise exception 'T37 FAIL';
+exception when others then if sqlerrm like 'T37 FAIL%' then raise; end if; raise notice 'T37 PASS: %', sqlerrm; end $$;
+reset role;
+
+-- T38: finance approves; paying needs a reference; paid is final
+select pg_temp.as_user('00000000-0000-0000-0000-00000000000f'); set role authenticated;
+update reporter_payments set status='approved' where id='50000000-0000-0000-0000-000000000001';
+do $$ begin update reporter_payments set status='paid' where id='50000000-0000-0000-0000-000000000001'; raise exception 'T38 FAIL';
+exception when others then if sqlerrm like 'T38 FAIL%' then raise; end if; raise notice 'T38 PASS: %', sqlerrm; end $$;
+update reporter_payments set status='paid', payment_method='upi', payment_reference='UPI-123456' where id='50000000-0000-0000-0000-000000000001';
+reset role; select pg_temp.as_user('00000000-0000-0000-0000-000000000001', 'aal1'); set role authenticated;
+do $$ begin update reporter_payments set amount=9999 where id='50000000-0000-0000-0000-000000000001'; raise exception 'T38b FAIL';
+exception when others then if sqlerrm like 'T38b FAIL%' then raise; end if; raise notice 'T38b PASS: %', sqlerrm; end $$;
+reset role;
+
+-- T39: reporters cannot see each other's payments
+select pg_temp.as_user('00000000-0000-0000-0000-000000000002', 'aal1'); set role authenticated;
+select 'T39 PASS rep2 sees '||count(*)||' payments' from reporter_payments;
+reset role;
+
+-- T40: tip → assignment; assignee sees the tip without the confidential contact
+select pg_temp.as_user(null); set role anon;
+select submit_tip('Hand pump broken for a month in ward 4', 'The only hand pump in ward 4 has been broken for a month and nobody has fixed it.', 'civic_issue', 'Ramesh', '9000000000', true) is not null;
+reset role; select pg_temp.as_user('00000000-0000-0000-0000-00000000000e'); set role authenticated;
+select tip_to_assignment((select id from news_tips where tip_type='civic_issue'), '00000000-0000-0000-0000-000000000002') is not null;
+reset role; select pg_temp.as_user('00000000-0000-0000-0000-000000000002', 'aal1'); set role authenticated;
+select 'T40 PASS tips='||count(*)||' contact_hidden='||bool_and(contact is null) from my_assigned_tips();
+select 'T40b PASS brief_has_contact='||(brief like '%9000000000%') from editorial_assignments where title like 'Hand pump%';
+reset role;

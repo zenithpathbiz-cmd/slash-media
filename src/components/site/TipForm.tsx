@@ -13,7 +13,8 @@ export function TipForm({ d, lang, districts }: { d: Dict; lang: string; distric
 
   async function submit(form: FormData) {
     setBusy(true); setError(null);
-    const { data, error } = await browserClient().rpc("submit_news_tip", {
+    const { data, error } = await browserClient().rpc("submit_tip", {
+      p_type: String(form.get("tip_type") ?? "news"),
       p_title: String(form.get("title") ?? ""), p_details: String(form.get("details") ?? ""),
       p_name: String(form.get("name") ?? ""), p_contact: String(form.get("contact") ?? ""),
       p_is_confidential: form.get("confidential") === "on", p_language: lang,
@@ -38,6 +39,11 @@ export function TipForm({ d, lang, districts }: { d: Dict; lang: string; distric
   return (
     <div className="space-y-10">
       <form action={submit} className="space-y-4">
+        <label className="block font-semibold">{d.tipType}
+          <select name="tip_type" className={field} defaultValue="news">
+            {(["news", "civic_issue", "investigation", "correction", "other"] as const).map((k) => <option key={k} value={k}>{d[`tipType_${k}`]}</option>)}
+          </select>
+        </label>
         <label className="block font-semibold">{d.tipHeadline}<input name="title" required minLength={5} maxLength={200} className={field} /></label>
         <label className="block font-semibold">{d.tipDetails}<textarea name="details" required minLength={20} maxLength={8000} rows={6} className={field} /></label>
         <div className="grid gap-4 md:grid-cols-2">

@@ -1,11 +1,11 @@
 // Story body = Markdown + simple block directives on their own line, e.g.
-//   {{youtube https://youtu.be/…}}      {{embed https://x.com/…}}     {{audio https://…mp3}}
+//   {{video https://…mp4}}  {{youtube https://youtu.be/…}}      {{embed https://x.com/…}}     {{audio https://…mp3}}
 //   {{image https://… | caption | credit}}   {{quote text | who}}     {{related story-slug}}
 //   {{poll <poll-id>}}   {{ad}}   {{source Document name | https://…}}
 //   {{timeline}}  2024-06-01 | What happened  …  {{/timeline}}
 export type Block =
   | { type: "md"; text: string }
-  | { type: "youtube" | "embed" | "audio"; url: string }
+  | { type: "youtube" | "embed" | "audio" | "video"; url: string }
   | { type: "image"; url: string; caption?: string; credit?: string }
   | { type: "quote"; text: string; who?: string }
   | { type: "related"; slug: string }
@@ -29,7 +29,7 @@ export function parseBlocks(body: string): Block[] {
     const args = rawArgs.split("|").map((s) => s.trim());
     let block: Block | null = null;
     switch (name.toLowerCase()) {
-      case "youtube": case "embed": case "audio": { const url = safeUrl(args[0]); if (url) block = { type: name.toLowerCase() as "youtube", url }; break; }
+      case "youtube": case "embed": case "audio": case "video": { const url = safeUrl(args[0]); if (url) block = { type: name.toLowerCase() as "youtube", url }; break; }
       case "image": { const url = safeUrl(args[0]); if (url) block = { type: "image", url, caption: args[1] || undefined, credit: args[2] || undefined }; break; }
       case "quote": if (args[0]) block = { type: "quote", text: args[0], who: args[1] || undefined }; break;
       case "related": if (args[0]) block = { type: "related", slug: args[0] }; break;

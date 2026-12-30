@@ -14,6 +14,7 @@ function BlockView({ b, related }: { b: Block; related: RelatedMap }) {
     case "md": return <ReactMarkdown remarkPlugins={[remarkGfm]}>{b.text}</ReactMarkdown>;
     case "youtube": return <VideoEmbed url={b.url} title="Video" />;
     case "audio": return <audio controls preload="none" src={b.url} className="my-6 w-full" />;
+    case "video": return <video controls preload="metadata" playsInline src={b.url} className="my-6 aspect-video w-full rounded bg-ink" />;
     case "embed": return (
       <a href={b.url} target="_blank" rel="noopener noreferrer nofollow" className="not-prose my-6 block rounded border-2 border-ink p-4 no-underline hover:border-red">
         <span className="text-xs font-black uppercase text-red">/ {host(b.url)}</span>
