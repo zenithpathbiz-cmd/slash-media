@@ -3,6 +3,7 @@ import { PageTitle, StatusBadge } from "@/components/newsroom/Shell";
 import { requireNewsroom } from "@/lib/auth";
 import { isEditor } from "@/lib/roles";
 import { daysAgoDate } from "@/lib/time";
+import { ReporterDesk } from "@/components/newsroom/ReporterDesk";
 
 export default async function Dashboard({ searchParams }: { searchParams: Promise<{ denied?: string }> }) {
   const { denied } = await searchParams;
@@ -43,6 +44,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
           </Link>
         ))}
       </div>
+      {!editor && permissions.has("articles.create") && <ReporterDesk db={db} uid={uid} />}
       {(urgent ?? []).length > 0 && (
         <section className="mt-8 rounded-lg border-2 border-red bg-white p-5 shadow-sm">
           <h2 className="mb-3 font-black uppercase text-red">⚡ Urgent / breaking waiting for review</h2>

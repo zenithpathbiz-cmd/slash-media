@@ -22,7 +22,7 @@ export async function signUp(_: FormState, form: FormData): Promise<FormState> {
     options: { data: { full_name: String(form.get("full_name") ?? "") }, emailRedirectTo: `${SITE_URL}/newsroom/auth/callback` },
   });
   if (error) return { error: error.message };
-  return { ok: "Account created. Confirm your email, then ask your editor to grant newsroom access." };
+  return { ok: "Account created. Confirm your email, sign in, and fill in your reporter application. Our verification desk will review it." };
 }
 
 export async function signOut() {
