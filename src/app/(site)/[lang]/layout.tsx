@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import { notFound } from "next/navigation";
+import Script from "next/script";
 import "../../globals.css";
 import { fontVariables } from "@/lib/fonts";
 import { Header } from "@/components/site/Header";
@@ -9,6 +10,9 @@ import { AdSlot } from "@/components/site/AdSlot";
 import { getCategories, getLanguages } from "@/lib/data";
 import { SITE_URL } from "@/lib/env";
 import { DEFAULT_LANGUAGES, t } from "@/lib/i18n";
+
+// Google Tag Manager container (GA4 and other tags are managed inside GTM).
+const GTM_ID = "GTM-KC26Z58J";
 
 export const revalidate = 300;
 export async function generateStaticParams() {
@@ -47,6 +51,7 @@ export default async function SiteLayout({ children, params }: { children: React
   return (
     <html lang={current.hreflang} dir={current.dir} className={fontVariables}>
       <body className="min-h-screen antialiased">
+        <noscript><iframe src={`https://www.googletagmanager.com/ns.html?id=${GTM_ID}`} height="0" width="0" style={{ display: "none", visibility: "hidden" }} title="gtm" /></noscript>
         <a href="#main" className="sr-only focus:not-sr-only focus:absolute focus:z-50 focus:bg-red focus:p-3 focus:text-white">Skip to content</a>
         <Header lang={lang} langs={langs} cats={cats} />
         <div className="mx-auto max-w-7xl px-4"><AdSlot slot="leaderboard" lang={lang} className="!my-3" /></div>
@@ -55,6 +60,7 @@ export default async function SiteLayout({ children, params }: { children: React
         <Footer lang={lang} langs={langs} />
         <BottomNav lang={lang} />
         <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(org) }} />
+        <Script id="gtm" strategy="afterInteractive">{`(function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start':new Date().getTime(),event:'gtm.js'});var f=d.getElementsByTagName(s)[0],j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src='https://www.googletagmanager.com/gtm.js?id='+i+dl;f.parentNode.insertBefore(j,f);})(window,document,'script','dataLayer','${GTM_ID}');`}</Script>
       </body>
     </html>
   );
