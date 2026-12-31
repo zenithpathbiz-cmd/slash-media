@@ -29,6 +29,7 @@ export async function generateMetadata({ params }: { params: Promise<{ lang: str
     },
     openGraph: { siteName: "SLASH", type: "website", images: ["/slash-logo.png"] },
     manifest: "/manifest.webmanifest",
+    verification: { google: "ZY3UFVBE2mUg3Sn327c3woBZaxlls_YpVMalG-DTyW0" },
   };
 }
 
