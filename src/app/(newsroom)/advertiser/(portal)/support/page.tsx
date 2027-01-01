@@ -24,6 +24,7 @@ export default async function Support() {
           {!["closed"].includes(t.status) && <form action={replyTicketClient} className="mt-2 flex gap-2"><input type="hidden" name="ticket_id" value={t.id} /><input name="body" required placeholder="Reply" className="flex-1 rounded border-2 px-2 py-1.5 text-sm" /><button className="rounded-full bg-ink px-4 text-sm font-bold text-white">Send</button></form>}
         </details>))}
       {!data?.length && <p className="text-sm text-gray-500">No tickets yet.</p>}
+      <p className="mt-6 text-sm text-gray-500">Prefer email? Write to <a className="text-red underline" href="mailto:support@newsslash.in">support@newsslash.in</a> for account and billing help, or <a className="text-red underline" href="mailto:business@newsslash.in">business@newsslash.in</a> for new campaigns and partnerships.</p>
     </>
   );
 }

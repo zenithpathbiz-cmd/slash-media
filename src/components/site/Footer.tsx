@@ -2,6 +2,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { t, type Lang } from "@/lib/i18n";
 import { NewsletterForm } from "./NewsletterForm";
+import { EMAIL_DESKS } from "@/lib/contact";
 
 export function Footer({ lang, langs }: { lang: string; langs: Lang[] }) {
   const d = t(lang);
@@ -26,6 +27,11 @@ export function Footer({ lang, langs }: { lang: string; langs: Lang[] }) {
         <div>
           <div className="inline-block rounded bg-white p-2"><Image src="/slash-logo.png" alt="SLASH" width={640} height={224} className="h-10 w-auto" /></div>
           <p className="mt-3 text-sm text-white/70">SLASH Media Network — {d.tagline}</p>
+          <ul className="mt-4 space-y-1 text-sm">
+            {EMAIL_DESKS.map((desk) => (
+              <li key={desk.email}><span className="text-white/50">{(en ? desk.en : desk.hi)[0]}: </span><a href={`mailto:${desk.email}`} dir="ltr" className="text-white/80 hover:text-red">{desk.email}</a></li>
+            ))}
+          </ul>
         </div>
         <ul className="grid grid-cols-2 gap-2 text-sm">
           {pages.map(([slug, label]) => (

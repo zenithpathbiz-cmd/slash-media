@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from "next";
+import { EMAIL } from "@/lib/contact";
 import { notFound } from "next/navigation";
 import Script from "next/script";
 import "../../globals.css";
@@ -46,7 +47,12 @@ export default async function SiteLayout({ children, params }: { children: React
   if (!current) notFound();
   const org = {
     "@context": "https://schema.org", "@type": "NewsMediaOrganization", name: "SLASH Media Network",
-    url: SITE_URL, logo: `${SITE_URL}/slash-logo.png`, slogan: "Many Languages. One Voice.",
+    url: SITE_URL, logo: `${SITE_URL}/slash-logo.png`, slogan: "Many Languages. One Voice.", email: EMAIL.general,
+    contactPoint: [
+      { "@type": "ContactPoint", contactType: "customer support", email: EMAIL.support, availableLanguage: ["hi", "en"] },
+      { "@type": "ContactPoint", contactType: "editorial", email: EMAIL.editor },
+      { "@type": "ContactPoint", contactType: "sales", email: EMAIL.business },
+    ],
   };
   return (
     <html lang={current.hreflang} dir={current.dir} className={fontVariables}>
