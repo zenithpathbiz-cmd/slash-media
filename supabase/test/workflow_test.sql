@@ -506,7 +506,7 @@ exception when others then if sqlerrm like 'T54b FAIL%' then raise; end if; rais
 do $$ begin perform admin_create_user('short@test.local','short','Short','reporter'); raise exception 'T54c FAIL';
 exception when others then if sqlerrm like 'T54c FAIL%' then raise; end if; raise notice 'T54c PASS: %', sqlerrm; end $$;
 select admin_update_login((select id from profiles where email='new.person@test.local'), 'New Person Two', 'renamed@test.local', 'anotherpassword');
-select 'T55 PASS profile email synced='||(email='renamed@test.local')||' name='||full_name||' pw='||((select encrypted_password from auth.users u where u.id=p.id) = extensions.crypt('anotherpassword',(select encrypted_password from auth.users u where u.id=p.id)))
+select 'T55 PASS profile email synced='||(email='renamed@test.local')||' name='||full_name||' display='||display_name||' pw='||((select encrypted_password from auth.users u where u.id=p.id) = extensions.crypt('anotherpassword',(select encrypted_password from auth.users u where u.id=p.id)))
   from profiles p where email='renamed@test.local';
 -- an Editor-in-Chief can manage users but cannot create or touch a Super Admin
 reset role; select pg_temp.as_user((select id from profiles where email='renamed@test.local')); set role authenticated;
