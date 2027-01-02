@@ -492,3 +492,37 @@ insert into articles(id,language_code,slug,headline,body,is_ai_generated,ai_veri
   values('32000000-0000-0000-0000-000000000009','hi','fake-ai','Reporter fake AI label','Body',true,'{"x":1}');
 select 'T32i PASS reporter ai flag='||is_ai_generated||' report='||coalesce(ai_verification::text,'null') from articles where id='32000000-0000-0000-0000-000000000009';
 reset role; update site_settings set value = value || '{"mode":"review"}' where key='ai_outsource';
+
+-- T53–T59: user administration (create, edit login, delete) from the newsroom
+reset role; select pg_temp.as_user('00000000-0000-0000-0000-000000000001'); set role authenticated;
+do $$ begin perform admin_create_user('x@test.local','longpassword1','X','reporter'); raise exception 'T53 FAIL';
+exception when others then if sqlerrm like 'T53 FAIL%' then raise; end if; raise notice 'T53 PASS: %', sqlerrm; end $$;
+reset role; select pg_temp.as_user('00000000-0000-0000-0000-00000000000a'); set role authenticated;
+select set_config('t.newid', admin_create_user('New.Person@Test.local','longpassword1','New Person','editor_in_chief','{hi}')::text, false);
+select 'T54 PASS created '||p.email||' '||p.role||' active='||p.is_active||' identity='||(select count(*) from auth.identities i where i.user_id=p.id)
+  from profiles p where p.id = current_setting('t.newid')::uuid;
+do $$ begin perform admin_create_user('new.person@test.local','longpassword1','Dup','reporter'); raise exception 'T54b FAIL';
+exception when others then if sqlerrm like 'T54b FAIL%' then raise; end if; raise notice 'T54b PASS: %', sqlerrm; end $$;
+do $$ begin perform admin_create_user('short@test.local','short','Short','reporter'); raise exception 'T54c FAIL';
+exception when others then if sqlerrm like 'T54c FAIL%' then raise; end if; raise notice 'T54c PASS: %', sqlerrm; end $$;
+select admin_update_login((select id from profiles where email='new.person@test.local'), 'New Person Two', 'renamed@test.local', 'anotherpassword');
+select 'T55 PASS profile email synced='||(email='renamed@test.local')||' name='||full_name||' pw='||((select encrypted_password from auth.users u where u.id=p.id) = extensions.crypt('anotherpassword',(select encrypted_password from auth.users u where u.id=p.id)))
+  from profiles p where email='renamed@test.local';
+-- an Editor-in-Chief can manage users but cannot create or touch a Super Admin
+reset role; select pg_temp.as_user((select id from profiles where email='renamed@test.local')); set role authenticated;
+do $$ begin perform admin_create_user('boss@test.local','longpassword1','Boss','super_admin'); raise exception 'T56 FAIL';
+exception when others then if sqlerrm like 'T56 FAIL%' then raise; end if; raise notice 'T56 PASS: %', sqlerrm; end $$;
+do $$ begin perform admin_delete_user('00000000-0000-0000-0000-00000000000a'); raise exception 'T56b FAIL';
+exception when others then if sqlerrm like 'T56b FAIL%' then raise; end if; raise notice 'T56b PASS: %', sqlerrm; end $$;
+select 'T56c PASS eic created reporter '||(admin_create_user('temp@test.local','longpassword1','Temp','reporter') is not null);
+reset role; select pg_temp.as_user('00000000-0000-0000-0000-00000000000a'); set role authenticated;
+select set_config('t.r1', admin_delete_user((select id from profiles where email='temp@test.local')), false);
+select 'T57 PASS '||current_setting('t.r1')||' gone='||(not exists(select 1 from profiles where email='temp@test.local'))||' auth gone='||(not exists(select 1 from auth.users where email='temp@test.local'));
+select set_config('t.r2', admin_delete_user('00000000-0000-0000-0000-000000000001'), false);
+select 'T58 PASS '||current_setting('t.r2')||' active='||(select is_active from profiles where id='00000000-0000-0000-0000-000000000001')
+  ||' banned='||((select banned_until from auth.users where id='00000000-0000-0000-0000-000000000001') is not null);
+do $$ begin perform admin_delete_user('00000000-0000-0000-0000-00000000000a'); raise exception 'T59 FAIL';
+exception when others then if sqlerrm like 'T59 FAIL%' then raise; end if; raise notice 'T59 PASS: %', sqlerrm; end $$;
+select admin_set_active('00000000-0000-0000-0000-000000000001', true);
+select 'T59b PASS reactivated='||(select is_active from profiles where id='00000000-0000-0000-0000-000000000001')||' unbanned='||((select banned_until from auth.users where id='00000000-0000-0000-0000-000000000001') is null);
+reset role;
