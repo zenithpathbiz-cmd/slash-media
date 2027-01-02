@@ -534,3 +534,10 @@ exception when others then if sqlerrm like 'T60 FAIL%' then raise; end if; raise
 reset role; select pg_temp.as_user('00000000-0000-0000-0000-00000000000a'); set role authenticated;
 select 'T60b PASS factors removed='||admin_reset_mfa('00000000-0000-0000-0000-00000000000e');
 reset role;
+-- T61: public visit counter
+reset role; select pg_temp.as_user(null); set role anon;
+select record_site_visit(); select record_site_visit();
+select 'T61 PASS total='||site_visit_total();
+do $$ begin update site_visits_daily set visits = 999999; if found then raise exception 'T61b FAIL'; end if; raise notice 'T61b PASS: no rows changed';
+exception when others then if sqlerrm like 'T61b FAIL%' then raise; end if; raise notice 'T61b PASS: %', sqlerrm; end $$;
+reset role;

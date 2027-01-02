@@ -2,6 +2,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { t, type Lang } from "@/lib/i18n";
 import { NewsletterForm } from "./NewsletterForm";
+import { VisitCounter } from "./VisitCounter";
 import { EMAIL_DESKS } from "@/lib/contact";
 
 export function Footer({ lang, langs }: { lang: string; langs: Lang[] }) {
@@ -47,7 +48,10 @@ export function Footer({ lang, langs }: { lang: string; langs: Lang[] }) {
           ))}
         </ul>
       </div>
-      <div className="border-t border-white/10 px-4 py-4 text-center text-xs text-white/50">
+      <div className="flex justify-center border-t border-white/10 px-4 pt-4">
+        <VisitCounter label={en ? "Total Visits" : "कुल विज़िट"} locale="en-IN" />
+      </div>
+      <div className="px-4 py-4 text-center text-xs text-white/50">
         © {new Date().getFullYear()} SLASH Media Network · Technology partner: Zenithpath Business Consulting Pvt. Ltd.
       </div>
     </footer>
