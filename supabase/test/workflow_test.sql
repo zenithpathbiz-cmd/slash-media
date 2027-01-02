@@ -526,3 +526,11 @@ exception when others then if sqlerrm like 'T59 FAIL%' then raise; end if; raise
 select admin_set_active('00000000-0000-0000-0000-000000000001', true);
 select 'T59b PASS reactivated='||(select is_active from profiles where id='00000000-0000-0000-0000-000000000001')||' unbanned='||((select banned_until from auth.users where id='00000000-0000-0000-0000-000000000001') is null);
 reset role;
+-- T60: authenticator reset is admin-only
+insert into auth.mfa_factors(user_id,status) values ('00000000-0000-0000-0000-00000000000e','verified');
+select pg_temp.as_user('00000000-0000-0000-0000-000000000002'); set role authenticated;
+do $$ begin perform admin_reset_mfa('00000000-0000-0000-0000-00000000000e'); raise exception 'T60 FAIL';
+exception when others then if sqlerrm like 'T60 FAIL%' then raise; end if; raise notice 'T60 PASS: %', sqlerrm; end $$;
+reset role; select pg_temp.as_user('00000000-0000-0000-0000-00000000000a'); set role authenticated;
+select 'T60b PASS factors removed='||admin_reset_mfa('00000000-0000-0000-0000-00000000000e');
+reset role;

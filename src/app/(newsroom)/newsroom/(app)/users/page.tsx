@@ -58,6 +58,14 @@ async function deleteUser(form: FormData) {
   back("ok", data === "deleted" ? "User deleted" : "This person has stories or records on file, so the account was deactivated and blocked from signing in instead of deleted");
 }
 
+async function resetMfa(form: FormData) {
+  "use server";
+  const { db } = await requireNewsroom("users.manage");
+  const { data, error } = await db.rpc("admin_reset_mfa", { p_id: str(form, "id") });
+  if (error) back("error", error.message);
+  back("ok", data ? "Two-step verification reset. At next sign-in they scan a new QR code in their authenticator app" : "This person had no authenticator set up");
+}
+
 const input = "w-full rounded border-2 px-2 py-1.5";
 
 export default async function Users({ searchParams }: { searchParams: Promise<{ error?: string; ok?: string; q?: string }> }) {
@@ -124,6 +132,10 @@ export default async function Users({ searchParams }: { searchParams: Promise<{ 
                       <div className="md:col-span-3"><button className="rounded-full bg-ink px-4 py-2 font-bold text-white hover:bg-red">Update login</button></div>
                     </form>
                   </details>
+                  <form action={resetMfa}>
+                    <input type="hidden" name="id" value={u.id} />
+                    <button className="font-bold text-gray-700 underline">🔐 Reset 2-step verification</button>
+                  </form>
                   {!me && (
                     <details>
                       <summary className="cursor-pointer font-bold text-red">🗑️ Delete user</summary>

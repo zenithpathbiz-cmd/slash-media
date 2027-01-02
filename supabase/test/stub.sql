@@ -16,3 +16,4 @@ create table auth.identities(id uuid primary key, user_id uuid references auth.u
   identity_data jsonb, last_sign_in_at timestamptz, created_at timestamptz, updated_at timestamptz);
 create table auth.sessions(id uuid primary key default gen_random_uuid(), user_id uuid references auth.users on delete cascade);
 grant select on auth.users, auth.identities to authenticated; -- lets the tests read results; the admin functions run as definer
+create table auth.mfa_factors(id uuid primary key default gen_random_uuid(), user_id uuid references auth.users on delete cascade, status text);
